@@ -1,5 +1,6 @@
 module Main (main) where
 
+import BenchmarkDevice
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
 import Control.Monad (foldM, unless, void, when, zipWithM_)
@@ -32,15 +33,16 @@ main = do
     args <- getArgs
     case args of
         [directory, count] | Just epochs <- readMaybe count -> do
-            runIris experiment directory epochs
+            (device, target) <- benchmarkDevice
+            runIris device (experiment target) directory epochs
         _ -> fail "Usage: hasktorch-iris DATA_DIRECTORY EPOCHS"
 
-experiment :: Experiment Model Batch
-experiment =
+experiment :: Torch.Device -> Experiment Model Batch
+experiment target =
     Experiment
         { framework = "hasktorch"
         , executionNotes =
-            "CPU LibTorch; explicit gradients; in-place SGD; RTS-managed GC"
+            "LibTorch; explicit gradients; in-place SGD; RTS-managed GC"
         , revision =
             "0.2.2.0@059790c64e8556d8dd65978a2c38e50af84e6776"
         , loadParameters = \directory -> do
@@ -49,13 +51,13 @@ experiment =
             let shapes = [[16, 4], [16], [3, 16], [3]]
             unless (length values == sum (map product shapes)) $ fail "Incorrect parameter count"
             tensors <- initialize shapes values
-            leaves <- mapM Torch.makeIndependent tensors
+            leaves <- mapM (Torch.makeIndependent . moveTo target) tensors
             detached <- mapM (Torch.detach . Torch.toDependent) leaves
             _ <- evaluate $ sum $ concatMap tensorValues tensors
             pure $ Model leaves detached
         , prepareBatch = \features labels -> do
-            let x = Torch.toType Torch.Double $ Torch.asTensor features
-                y = Torch.toType Torch.Int64 $ Torch.asTensor labels
+            let x = moveTo target $ Torch.toType Torch.Double $ Torch.asTensor features
+                y = moveTo target $ Torch.toType Torch.Int64 $ Torch.asTensor labels
             _ <- evaluate $ sum $ tensorValues x
             _ <- evaluate (Torch.asValue (Torch.sumAll y) :: Int)
             pure $ Batch x y
@@ -73,6 +75,7 @@ experiment =
                 (\tensor gradient -> void (cast3 tensor_add__ts tensor gradient alpha :: IO Torch.Tensor))
                 (detachedParameters model)
                 gradients
+            finishUpdate target (detachedParameters model)
             pure (value, model)
         , validateBatch = \model batch -> do
             let logits = forward (detachedParameters model) $ inputs batch
@@ -121,8 +124,8 @@ data Experiment model batch = Experiment
     , validateBatch :: model -> batch -> IO (Double, Double)
     }
 
-runIris :: Experiment model batch -> FilePath -> Int -> IO ()
-runIris spec directory epochs = do
+runIris :: String -> Experiment model batch -> FilePath -> Int -> IO ()
+runIris device spec directory epochs = do
     unless (epochs > 0) $ fail "Epochs must be positive"
     training <- loadBatch "train.csv" 120
     testing <- loadBatch "test.csv" 30
@@ -153,7 +156,7 @@ runIris spec directory epochs = do
                 , ("compiler", JSON.showJSON $ compilerName ++ "-" ++ showVersion compilerVersion)
                 , ("execution_notes", JSON.showJSON $ executionNotes spec)
                 , ("task", JSON.showJSON ("iris-mlp" :: String))
-                , ("device", JSON.showJSON ("cpu" :: String))
+                , ("device", JSON.showJSON device)
                 , ("dtype", JSON.showJSON ("float64" :: String))
                 , ("epochs", JSON.showJSON epochs)
                 , ("setup_seconds", JSON.showJSON $ setupEnd - setupStart)

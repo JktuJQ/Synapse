@@ -1,5 +1,6 @@
 module Main (main) where
 
+import BenchmarkDevice
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
 import Control.Monad (foldM, forM, unless, void, when, zipWithM_)
@@ -40,20 +41,22 @@ runModel
     -> [Int]
     -> ([Torch.Tensor] -> Torch.Tensor -> Torch.Tensor)
     -> IO ()
-runModel task shapes transposed forwardPass =
-    runComparison ("mnist-" ++ task) $ experiment task shapes transposed forwardPass
+runModel task shapes transposed forwardPass = do
+    (device, target) <- benchmarkDevice
+    runComparison device ("mnist-" ++ task) $ experiment target task shapes transposed forwardPass
 
 experiment
-    :: String
+    :: Torch.Device
+    -> String
     -> [[Int]]
     -> [Int]
     -> ([Torch.Tensor] -> Torch.Tensor -> Torch.Tensor)
     -> Experiment Model Batch
-experiment task shapes transposed forwardPass =
+experiment target task shapes transposed forwardPass =
     Experiment
         { framework = "hasktorch"
         , executionNotes =
-            "CPU LibTorch; explicit gradients; in-place SGD; RTS-managed GC"
+            "LibTorch; explicit gradients; in-place SGD; RTS-managed GC"
         , revision =
             "0.2.2.0@059790c64e8556d8dd65978a2c38e50af84e6776"
         , loadParameters = \directory -> do
@@ -61,13 +64,13 @@ experiment task shapes transposed forwardPass =
             values <- maybe (fail "Invalid initial weights") pure $ traverse readMaybe tokens
             unless (length values == sum (map product shapes)) $ fail "Incorrect parameter count"
             tensors <- initialize values
-            leaves <- mapM Torch.makeIndependent tensors
+            leaves <- mapM (Torch.makeIndependent . moveTo target) tensors
             detached <- mapM (Torch.detach . Torch.toDependent) leaves
             _ <- evaluate $ sum $ concatMap tensorValues tensors
             pure $ Model leaves detached
         , prepareBatch = \features labels -> do
-            let x = Torch.toType Torch.Double $ Torch.asTensor features
-                y = Torch.toType Torch.Int64 $ Torch.asTensor labels
+            let x = moveTo target $ Torch.toType Torch.Double $ Torch.asTensor features
+                y = moveTo target $ Torch.toType Torch.Int64 $ Torch.asTensor labels
             _ <- evaluate $ sum $ tensorValues x
             _ <- evaluate (Torch.asValue (Torch.sumAll y) :: Int)
             pure $ Batch x y
@@ -86,6 +89,7 @@ experiment task shapes transposed forwardPass =
                 (\tensor gradient -> void (cast3 tensor_add__ts tensor gradient alpha :: IO Torch.Tensor))
                 (detachedParameters model)
                 gradients
+            finishUpdate target (detachedParameters model)
             pure (value, model)
         , validateBatch = \model batch -> do
             let logits = forwardPass (detachedParameters model) $ inputs batch
@@ -138,20 +142,21 @@ data Experiment model batch = Experiment
     , validateBatch :: model -> batch -> IO (Double, Double)
     }
 
-runComparison :: String -> Experiment model batch -> IO ()
-runComparison task spec = do
+runComparison :: String -> String -> Experiment model batch -> IO ()
+runComparison device task spec = do
     args <- getArgs
     case args of
-        [directory, count] | Just epochs <- readMaybe count -> runTask spec directory task epochs
+        [directory, count] | Just epochs <- readMaybe count -> runTask device spec directory task epochs
         _ -> fail "Usage: DATA_DIRECTORY EPOCHS"
 
 runTask
-    :: Experiment model batch
+    :: String
+    -> Experiment model batch
     -> FilePath
     -> String
     -> Int
     -> IO ()
-runTask spec directory task epochs = do
+runTask device spec directory task epochs = do
     unless (epochs > 0) $ fail "Epochs must be positive"
     training <- loadBatches spec directory True
     testing <- loadBatches spec directory False
@@ -187,7 +192,7 @@ runTask spec directory task epochs = do
             , ("compiler", JSON.showJSON $ compilerName ++ "-" ++ showVersion compilerVersion)
             , ("execution_notes", JSON.showJSON $ executionNotes spec)
             , ("task", JSON.showJSON $ task)
-            , ("device", JSON.showJSON ("cpu" :: String))
+            , ("device", JSON.showJSON device)
             , ("dtype", JSON.showJSON ("float64" :: String))
             , ("pooling", JSON.showJSON $ if task == "mnist-cnn" then "max" else ("none" :: String))
             , ("epochs", JSON.showJSON epochs)

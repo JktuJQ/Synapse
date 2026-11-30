@@ -3,6 +3,7 @@
 
 module Main (main) where
 
+import BenchmarkDevice
 import Control.Exception (evaluate)
 import Control.Monad (foldM, unless)
 import GHC.Clock (getMonotonicTimeNSec)
@@ -98,6 +99,7 @@ main = do
 
 runIris :: FilePath -> Int -> IO ()
 runIris directory epochs = do
+    (device, backend) <- benchmarkDevice
     unless (epochs > 0) $ fail "Epoch count must be positive"
     (trainFeatures, trainTargets) <- readSamples (directory </> "train.csv") 120
     (testFeatures, testTargets) <- readSamples (directory </> "test.csv") 30
@@ -106,9 +108,9 @@ runIris directory epochs = do
         targets = T.fromListData @'[120] trainTargets
         testInput = T.fromListData @'[30, 4] testFeatures
         testLabels = T.fromListData @'[30] testTargets
-        infer = T.run T.defaultCPU $ \p x -> predict p x
-        step = T.run T.defaultCPU trainingStep
-        validate = T.run T.defaultCPU $ \p x y ->
+        infer = T.run backend $ \p x -> predict p x
+        step = T.run backend trainingStep
+        validate = T.run backend $ \p x y ->
             let logits = predict p x
              in (NN.unsafeCrossEntropy @1 T.mean logits y, NN.accuracy @1 logits y)
     _ <- evaluate $ sum trainFeatures + sum testFeatures + sum (parameterValues parameters)
@@ -136,7 +138,7 @@ runIris directory epochs = do
             ++ "\"initial_logits\":%s,\"first_step_parameters\":%s,\"losses\":%s,"
             ++ "\"test_loss\":%.12f,\"test_accuracy\":%.12f}\n"
         )
-        ("cpu" :: String)
+        device
         epochs
         (setupEnd - setupStart)
         (firstEnd - setupEnd)

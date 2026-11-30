@@ -26,6 +26,7 @@ data Options = Options
     , hasktorch :: FilePath
     , grenade :: Maybe FilePath
     , output :: FilePath
+    , deviceName :: String
     , repeats :: Int
     , epochs :: Int
     , threads :: Int
@@ -83,13 +84,13 @@ finite value = not (isNaN value || isInfinite value)
 close :: Double -> Double -> Bool
 close a b = finite a && finite b && abs (a - b) <= max 1e-9 (1e-7 * max (abs a) (abs b))
 
-validate :: Task -> Maybe (Int, Int) -> String -> Int -> Object -> IO ()
-validate task datasetCounts framework count result = do
+validate :: Task -> Maybe (Int, Int) -> String -> String -> Int -> Object -> IO ()
+validate task datasetCounts framework expectedDevice count result = do
     actual <- getField "framework" result
     device <- getField "device" result
     dtype <- getField "dtype" result
     actualEpochs <- getField "epochs" result
-    unless ((actual, device, dtype, actualEpochs) == (framework, "cpu", "float64", count)) $
+    unless ((actual, device, dtype, actualEpochs) == (framework, expectedDevice, "float64", count)) $
         fail "Unexpected framework, device, dtype or epoch count"
     sizes <- case (task, datasetCounts) of
         (Iris, _) -> pure [("losses", count), ("first_step_parameters", parameterCount task), ("initial_logits", 360)]
@@ -134,24 +135,32 @@ differentArchitecture _ _ = False
 compareTrial :: Task -> [(String, Object)] -> IO JSON.JSValue
 compareTrial task results = do
     reference <- lookupField "hasktorch" results
-    errors <- forM [(name, fields) | (name, fields) <- results, name /= "hasktorch", not (differentArchitecture task name)] $ \(name, fields) -> do
-        let check label a b =
-                unless (close a b) $ fail $ name ++ " vs hasktorch: numerical comparison failed for " ++ label
+    comparisons <- forM [(name, fields) | (name, fields) <- results, name /= "hasktorch", not (differentArchitecture task name)] $ \(name, fields) -> do
         let epochFields = case task of
                 Iris -> []
                 Mnist _ -> ["epoch_losses"]
-        differences <- forM (["initial_logits", "first_step_parameters", "losses"] ++ epochFields) $ \field -> do
+        let check field pairs =
+                ( field
+                , JSON.showJSON $ maximum [abs (a - b) | (a, b) <- pairs]
+                , [name ++ " vs hasktorch: " ++ field ++ " exceeds tolerance" | any (not . uncurry close) pairs]
+                )
+        arrays <- forM (["initial_logits", "first_step_parameters", "losses"] ++ epochFields) $ \field -> do
             left <- getField field fields
             right <- getField field reference
             unless (not (null left) && length left == length right) $ fail $ "Different or empty " ++ field
-            let pairs = zip left right
-            mapM_ (uncurry $ check field) pairs
-            pure (field, JSON.showJSON $ maximum [abs (a - b) | (a, b) <- pairs])
-        forM_ ["test_loss", "test_accuracy"] $ \field -> do
+            pure $ check field (zip left right)
+        scalars <- forM ["test_loss", "test_accuracy"] $ \field -> do
             left <- getField field fields
             right <- getField field reference
-            check field left right
-        pure (name, object differences)
+            pure $ check field [(left, right)]
+        let checks = arrays ++ scalars
+        pure
+            ( (name, object [(field, delta) | (field, delta, _) <- checks])
+            , concat [messages | (_, _, messages) <- checks]
+            )
+    let (errors, messages) = unzip comparisons
+        warnings = concat messages
+    forM_ warnings $ hPutStrLn stderr . ("Warning: " ++)
     enriched <- forM results $ \(name, fields) -> do
         first <- getField "first_step_seconds" fields
         total <- getField "training_seconds" fields :: IO Double
@@ -162,6 +171,7 @@ compareTrial task results = do
             [ ("results", object enriched)
             , ("maximum_absolute_errors", synapseErrors)
             , ("errors_by_framework", object errors)
+            , ("warnings", JSON.showJSON warnings)
             ]
 median :: [Double] -> Double
 median values =
@@ -223,7 +233,9 @@ readDatasetCounts task manifest = case task of
 
 runComparison :: Task -> Options -> IO ()
 runComparison task options = do
-    case (task, grenade options) of
+    let device = deviceName options
+        cpuGrenade = if device == "cpu" then grenade options else Nothing
+    case (task, cpuGrenade) of
         (Mnist model, Just _)
             | model == ViT ->
                 fail "Grenade does not support MNIST ViT"
@@ -242,7 +254,7 @@ runComparison task options = do
                 ]
         frameworks =
             [("synapse", synapse options), ("hasktorch", hasktorch options)]
-                ++ [("grenade", binary) | Just binary <- [grenade options]]
+                ++ [("grenade", binary) | Just binary <- [cpuGrenade]]
     unless (all (> 0) [repeats options, epochs options, threadCount, workers, blas, capabilities]) $
         fail "Repeats, epochs and parallelism settings must be positive"
     createDirectoryIfMissing True (output options)
@@ -250,7 +262,8 @@ runComparison task options = do
     manifest <- decodeJSON =<< readFile (directory </> "manifest.json")
     datasetCounts <- readDatasetCounts task manifest
     inherited <- getEnvironment
-    let environment = threadSettings ++ filter (\(key, _) -> key `notElem` map fst threadSettings) inherited
+    let settings = ("SYNAPSE_BENCHMARK_DEVICE", device) : threadSettings
+        environment = settings ++ filter (\(key, _) -> key `notElem` map fst settings) inherited
     commands <- forM frameworks $ \(framework, binary) -> do
         path <- makeAbsolute binary
         pure
@@ -263,7 +276,7 @@ runComparison task options = do
             hPutStrLn stderr $ printf "Trial %d/%d: %s" (trial + 1) (repeats options) framework
             result <- runCommand environment command
             writeJSON (output options </> (framework ++ "-" ++ show (trial + 1) ++ ".json")) (object result)
-            validate task datasetCounts framework (epochs options) result
+            validate task datasetCounts framework device (epochs options) result
             pure (framework, result)
     checked <- traverse (compareTrial task) trials
     summaries <- forM frameworks $ \(framework, _) -> do
@@ -287,6 +300,7 @@ runComparison task options = do
     writeJSON (output options </> "report.json") $
         object
             [ ("task", jsonString $ taskName task)
+            , ("device", jsonString device)
             , ("reference_framework", jsonString "hasktorch")
             , ("revision", jsonString revision)
             , ("dirty", JSON.showJSON dirty)

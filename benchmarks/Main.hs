@@ -37,6 +37,7 @@ comparison defaultEpochs =
         <*> path "hasktorch" "EXECUTABLE"
         <*> optional (path "grenade" "EXECUTABLE")
         <*> path "output" "RESULTS_DIRECTORY"
+        <*> option (eitherReader parseDevice) (long "device" <> metavar "cpu|gpu" <> value "cpu" <> showDefault)
         <*> count "repeats" 5
         <*> count "epochs" defaultEpochs
         <*> count "threads" 1
@@ -44,6 +45,9 @@ comparison defaultEpochs =
         <*> optional (option auto $ long "blas-threads" <> metavar "N")
         <*> optional (option auto $ long "rts-capabilities" <> metavar "N")
   where
+    parseDevice name
+        | name == "cpu" || name == "gpu" = Right name
+        | otherwise = Left "Expected cpu or gpu"
     path name label = strOption (long name <> metavar label)
 
 commands :: Parser Command

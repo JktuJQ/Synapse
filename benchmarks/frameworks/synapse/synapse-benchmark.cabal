@@ -4,6 +4,7 @@ version:       0.1.0.0
 build-type:    Simple
 
 common benchmark
+    other-modules:    BenchmarkDevice
     default-language: GHC2024
     ghc-options:      -Wall -threaded -rtsopts
     build-depends:    synapse >= 0.2 && < 0.3

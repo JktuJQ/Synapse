@@ -3,6 +3,7 @@
 
 module Main (main) where
 
+import BenchmarkDevice
 import Control.Exception (evaluate)
 import Control.Monad (foldM, forM, unless, when)
 import Control.Monad.Trans.State.Strict (get, put)
@@ -55,8 +56,8 @@ trainingStep features targets = do
     put $ NN.evalState (NN.optimizerStep (NN.SGD 0.1) parameters gradients) ()
     pure loss
 
-experiment :: Experiment (Parameters T.TensorData)
-experiment =
+experiment :: T.Backend -> Experiment (Parameters T.TensorData)
+experiment backend =
     Experiment
         { modelName = "lstm"
         , initialParameters = \directory -> do
@@ -71,19 +72,21 @@ experiment =
                     (NN.LSTM (T.fromListData w) (T.fromListData r) (T.fromListData b) (T.fromListData c))
                     (NN.Dense (T.fromListData o) (T.fromListData ob))
         , parameterValues = \(Parameters (NN.LSTM w r b c) (NN.Dense o ob)) -> concat [T.toList w, T.toList r, T.toList b, T.toList c, T.toList o, T.toList ob]
-        , infer = T.run T.defaultCPU predict
+        , infer = T.run backend predict
         , step = \parameters batch -> preparedStep parameters (features batch) (targets batch)
         , validate = \parameters batch -> preparedValidation parameters (features batch) (targets batch)
         }
   where
-    preparedStep = T.run T.defaultCPU $ \parameters features targets ->
+    preparedStep = T.run backend $ \parameters features targets ->
         NN.runState (trainingStep features targets) parameters
-    preparedValidation = T.run T.defaultCPU $ \parameters features targets ->
+    preparedValidation = T.run backend $ \parameters features targets ->
         let logits = predict parameters features
          in (NN.unsafeCrossEntropy @1 T.mean logits targets, NN.accuracy @1 logits targets)
 
 main :: IO ()
-main = runExperiment experiment
+main = do
+    (device, backend) <- benchmarkDevice
+    runExperiment device (experiment backend)
 
 data Batch = Batch
     { features :: T.TensorData '[100, 784] Double
@@ -153,19 +156,20 @@ data Experiment parameters = Experiment
 seconds :: IO Double
 seconds = (/ 1e9) . fromIntegral <$> getMonotonicTimeNSec
 
-runExperiment :: Experiment parameters -> IO ()
-runExperiment spec = do
+runExperiment :: String -> Experiment parameters -> IO ()
+runExperiment device spec = do
     args <- getArgs
     case args of
-        [directory, count] | Just epochs <- readMaybe count -> runTraining spec directory epochs
+        [directory, count] | Just epochs <- readMaybe count -> runTraining device spec directory epochs
         _ -> fail "Usage: DATA_DIRECTORY EPOCHS"
 
 runTraining
-    :: Experiment parameters
+    :: String
+    -> Experiment parameters
     -> FilePath
     -> Int
     -> IO ()
-runTraining spec directory epochs = do
+runTraining device spec directory epochs = do
     unless (epochs > 0) $ fail "Epoch count must be positive"
     training <- readBatches directory "train"
     testing <- readBatches directory "test"
@@ -200,7 +204,7 @@ runTraining spec directory epochs = do
             JSON.makeObj
                 [ ("framework", JSON.showJSON ("synapse" :: String))
                 , ("task", JSON.showJSON $ "mnist-" ++ modelName spec)
-                , ("device", JSON.showJSON ("cpu" :: String))
+                , ("device", JSON.showJSON device)
                 , ("dtype", JSON.showJSON ("float64" :: String))
                 , ("pooling", JSON.showJSON $ if modelName spec == "cnn" then "max" else ("none" :: String))
                 , ("epochs", JSON.showJSON epochs)
