@@ -42,7 +42,7 @@ left  :: T.Tensor '[2, 3] Double
 right :: T.Tensor '[2, 3] Double
 valid = left + right
 
--- This does not compile: the shapes differ.
+-- This does not compile: the shapes differ
 right' :: T.Tensor '[3, 2] Double
 invalid = left + right'
 ```
@@ -63,7 +63,7 @@ linear input weights bias =
     input `T.matmul` weights + T.broadcast bias
 ```
 
-Synapse uses fabulous [Accelerate][accelerate] library as its computation backend.
+`Synapse` uses fabulous [Accelerate][accelerate] library as its computation backend.
 It provides a powerful DSL to express computation, and,
 if `Synapse` does not provide some operation you might want,
 you could just use the escape hatch to write your own.
@@ -101,8 +101,8 @@ The generated backend code enables high-performance execution (see [benchmarks](
 <sub>
 If you worked with BLAS, you know that it provides optimized matrix products with transpose options.
 You don't need to remember selecting the correct option:
-`Synapse`'s rewrite rules recognize transpose-and-multiply patterns and select those automatically,
-so ordinary `matmul` expressions can use the optimized path.
+<code>Synapse</code>'s rewrite rules recognize transpose-and-multiply patterns and select those automatically,
+so ordinary <code>matmul</code> expressions can use the optimized path.
 </sub>
 </p>
 
@@ -171,10 +171,10 @@ Those relationships appear in the computation we define separately.
 
 ```haskell
 data Parameters t = Parameters
-    { tokens :: NN.Embedding 8 8 t Double
+    { tokens        :: NN.Embedding 8 8 t Double
     , attentionNorm :: NN.LayerNorm '[8] t Double
-    , expand :: NN.Dense 8 16 t Double
-    , project :: NN.Dense 16 8 t Double
+    , expand        :: NN.Dense 8 16 t Double
+    , project       :: NN.Dense 16 8 t Double
     }
     deriving (Generic)
 
@@ -261,7 +261,7 @@ A model can collect the state of several layers in one record:
 
 ```haskell
 data ModelState t = ModelState
-    { firstStatistics :: NN.BatchNormState 4 t Double
+    { firstStatistics  :: NN.BatchNormState 4 t Double
     , secondStatistics :: NN.BatchNormState 4 t Double
     }
     deriving (Generic)
@@ -446,19 +446,60 @@ The default is 200 epochs for Iris and 3 for MNIST.
 The runner repeats each framework five times by default and rotates their execution order between trials.
 Reports summarize timing with the median, minimum, and maximum across trials.
 
-The runner records the first training step separately from total training time.
-The first-step measurement includes initial execution and any lazy compilation triggered by that step.
-Reports therefore include total training time and training time after subtracting the first step.
-Each per-trial JSON also records setup, first-step, training, and whole-process time.
+Iris and MNIST MLP, CNN, and LSTM run in all three frameworks.
+ViT runs in `Synapse` and `Hasktorch`.
 
-Iris and MNIST MLP/CNN run in `Synapse`, `Hasktorch`, and `Grenade`.
-`Grenade`'s LSTM differs in implementation from what `Synapse` `Hasktorch` use,
-so we ...
-`Grenade` does not have transformers, so ViT task runs in `Synapse` and `Hasktorch` only.
+The runner uses `Hasktorch` as its numerical reference. 
 
-The runner checks numerical outputs against `Hasktorch` for each trial for a reference.
+<p>
+<sub>
+For Iris and MNIST MLP,
+CNN, and ViT, the learning curves and final metrics agree within the runner's
+tolerance.
+
+For MNIST LSTM, <code>Synapse</code> and <code>Hasktorch</code> agree within tolerance
+on the initial logits and first parameter update, but their losses diverge later in training.
+One possible explanation is that small floating-point differences accumulate over successive updates
+because the implementations perform operations in a different order.
+
+<code>Grenade</code> uses a peephole LSTM (which is denoted by the star),
+so it is timed over the same three epochs without a numerical comparison against the reference.
+Final test accuracy was 87.31% for <code>Synapse</code>, 86.33% for <code>Hasktorch</code>, and 69.21% for <code>Grenade</code>.
+</sub>
+</p>
+
+The purple segment of histogram shows median training time after the first step.
+The top segment extends it to the median total training time.
+Mind the y-scale; each chart has its own.
 
 ### CPU benchmarks
+
+Measured on an Intel Core i5-12450H with `Synapse` built with OpenBLAS.
+
+#### Charts
+
+![Iris CPU training times][cpu-iris-chart]
+
+![MNIST MLP CPU training times][cpu-mnist-mlp-chart]
+
+![MNIST CNN CPU training times][cpu-mnist-cnn-chart]
+
+![MNIST LSTM CPU training times][cpu-mnist-lstm-chart]
+
+![MNIST ViT CPU training times][cpu-mnist-vit-chart]
+
+#### Table
+
+| Benchmark | `Synapse` | `Hasktorch` | `Grenade` | `Synapse` / `Hasktorch` |
+| --- | ---: | ---: | ---: | ---: |
+| Iris | 49.00 / 35.39 ms | 20.96 / 19.95 ms | 87.87 / 86.47 ms | 1.77× |
+| MNIST MLP | 1.612 / 1.604 s | 0.987 / 0.984 s | 30.748 / 30.721 s | 1.63× |
+| MNIST CNN | 16.861 / 16.716 s | 9.005 / 8.994 s | 25.652 / 25.635 s | 1.86× |
+| MNIST LSTM | 21.529 / 21.346 s | 8.237 / 8.230 s | 95.280 / 95.227 s* | 2.59× |
+| MNIST ViT | 42.558 / 42.315 s | 18.841 / 18.820 s | — | 2.25× |
+
+Times are total / after the first step.
+The last column uses the time after the first step.
 
 ### GPU benchmarks
 
@@ -500,7 +541,7 @@ Possible next steps include:
 
 `Synapse` library would benefit from every contribution to it: docs, code, small advertisement - you name it.
 
-If you want to help me in the development, you could always contact me - 
+If you want to help me in the development, you could always contact me -
 my [GitHub profile](https://github.com/JktuJQ) has links to my socials.
 
 [neural]: https://hackage.haskell.org/package/neural
@@ -525,3 +566,9 @@ my [GitHub profile](https://github.com/JktuJQ) has links to my socials.
 [mnist-cnn-benchmark]: benchmarks/frameworks/synapse/MnistCnn.hs
 [mnist-lstm-benchmark]: benchmarks/frameworks/synapse/MnistLstm.hs
 [mnist-vit-benchmark]: benchmarks/frameworks/synapse/MnistVit.hs
+
+[cpu-iris-chart]: https://raw.githubusercontent.com/JktuJQ/Synapse/main/.github/benchmarks/cpu-iris.png
+[cpu-mnist-mlp-chart]: https://raw.githubusercontent.com/JktuJQ/Synapse/main/.github/benchmarks/cpu-mnist-mlp.png
+[cpu-mnist-cnn-chart]: https://raw.githubusercontent.com/JktuJQ/Synapse/main/.github/benchmarks/cpu-mnist-cnn.png
+[cpu-mnist-lstm-chart]: https://raw.githubusercontent.com/JktuJQ/Synapse/main/.github/benchmarks/cpu-mnist-lstm.png
+[cpu-mnist-vit-chart]: https://raw.githubusercontent.com/JktuJQ/Synapse/main/.github/benchmarks/cpu-mnist-vit.png

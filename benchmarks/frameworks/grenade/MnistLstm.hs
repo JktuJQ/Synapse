@@ -28,61 +28,46 @@ main :: IO ()
 main = do
     args <- getArgs
     case args of
-        [directory, target, limit]
-            | Just accuracy <- readMaybe target
-            , Just epochs <- readMaybe limit
-            , accuracy > 0 && accuracy <= 1 && epochs > 0 ->
-                benchmark directory accuracy epochs
-        _ -> fail "Usage: grenade-mnist-lstm DATA_DIRECTORY TARGET_ACCURACY MAX_EPOCHS"
+        [directory, count]
+            | Just epochs <- readMaybe count, epochs > 0 -> benchmark directory epochs
+        _ -> fail "Usage: grenade-mnist-lstm DATA_DIRECTORY EPOCHS"
 
-benchmark :: FilePath -> Double -> Int -> IO ()
-benchmark directory target limit = do
+benchmark :: FilePath -> Int -> IO ()
+benchmark directory epochs = do
+    start <- seconds
     training <- readSamples directory "train"
     testing <- readSamples directory "test"
     let initial = evalRand ((,) <$> createRandom <*> createRandom) (mkStdGen 17)
     _ <- evaluate $ modelTotal initial
-    start <- seconds
-    (epoch, accuracy, trainingTime, evaluationTime) <- trainUntil training testing target limit initial
-    elapsed <- subtract start <$> seconds
-    let reached = accuracy >= target
-    putStrLn $
-        JSON.encode $
-            JSON.makeObj
-                [ ("framework", JSON.showJSON ("grenade" :: String))
-                , ("task", JSON.showJSON ("mnist-lstm" :: String))
-                , ("architecture", JSON.showJSON ("peephole-lstm" :: String))
-                , ("target_accuracy", JSON.showJSON target)
-                , ("test_accuracy", JSON.showJSON accuracy)
-                , ("target_reached", JSON.showJSON reached)
-                , ("epochs", JSON.showJSON epoch)
-                , ("max_epochs", JSON.showJSON limit)
-                , ("steps", JSON.showJSON $ epoch * (length training `div` 100))
-                , ("train_count", JSON.showJSON $ length training)
-                , ("test_count", JSON.showJSON $ length testing)
-                , ("training_seconds", JSON.showJSON trainingTime)
-                , ("evaluation_seconds", JSON.showJSON evaluationTime)
-                , ("elapsed_seconds", JSON.showJSON elapsed)
-                , ("time_to_target_seconds", if reached then JSON.showJSON elapsed else JSON.JSNull)
-                ]
-
-trainUntil :: [Sample] -> [Sample] -> Double -> Int -> Model -> IO (Int, Double, Double, Double)
-trainUntil training testing target limit = go 1 0 0
-  where
-    batches = chunks 100 training
-    go epoch !trainingTime !evaluationTime model = do
-        start <- seconds
-        updated <- foldM update model batches
-        afterTraining <- seconds
-        let correct (image, label) =
-                let scores = classify updated image
-                 in snd (maximum $ zip (values scores) [0 ..]) == label
-        accuracy <- evaluate $ fromIntegral (length $ filter correct testing) / fromIntegral (length testing)
-        afterEvaluation <- seconds
-        let nextTraining = trainingTime + (afterTraining - start)
-            nextEvaluation = evaluationTime + (afterEvaluation - afterTraining)
-        if accuracy >= target || epoch >= limit
-            then pure (epoch, accuracy, nextTraining, nextEvaluation)
-            else go (epoch + 1) nextTraining nextEvaluation updated
+    case chunks 100 training of
+        [] -> fail "Empty training set"
+        first : rest -> do
+            setupEnd <- seconds
+            afterFirst <- update initial first
+            firstEnd <- seconds
+            afterEpoch <- foldM update afterFirst rest
+            final <- foldM (\model _ -> foldM update model (first : rest)) afterEpoch [2 .. epochs]
+            trainingEnd <- seconds
+            let correct (image, label) =
+                    snd (maximum $ zip (values $ classify final image) [0 ..]) == label
+            accuracy <- evaluate $ fromIntegral (length $ filter correct testing) / fromIntegral (length testing)
+            putStrLn $
+                JSON.encode $
+                    JSON.makeObj
+                        [ ("framework", JSON.showJSON ("grenade" :: String))
+                        , ("task", JSON.showJSON ("mnist-lstm" :: String))
+                        , ("architecture", JSON.showJSON ("peephole-lstm" :: String))
+                        , ("device", JSON.showJSON ("cpu" :: String))
+                        , ("dtype", JSON.showJSON ("float64" :: String))
+                        , ("pooling", JSON.showJSON ("none" :: String))
+                        , ("test_accuracy", JSON.showJSON (accuracy :: Double))
+                        , ("epochs", JSON.showJSON epochs)
+                        , ("train_count", JSON.showJSON $ length training)
+                        , ("test_count", JSON.showJSON $ length testing)
+                        , ("setup_seconds", JSON.showJSON $ setupEnd - start)
+                        , ("first_step_seconds", JSON.showJSON $ firstEnd - setupEnd)
+                        , ("training_seconds", JSON.showJSON $ trainingEnd - setupEnd)
+                        ]
 
 update :: Model -> [Sample] -> IO Model
 update model@(recurrent, classifier) samples = do

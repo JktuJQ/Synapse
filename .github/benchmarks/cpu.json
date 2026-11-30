@@ -1,0 +1,473 @@
+{
+  "processor": "12th Gen Intel(R) Core(TM) i5-12450H",
+  "cpu_count": 12,
+  "platform": "linux-x86_64",
+  "thread_environment": {
+    "OMP_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "ACCELERATE_LLVM_NATIVE_THREADS": "1"
+  },
+  "rts_capabilities": 1,
+  "synapse_revision": "bf8e36194831663a8438af23cc7a431f0482088c",
+  "tasks": {
+    "Iris \u00b7 MLP": {
+      "Synapse": [
+        {
+          "training_seconds": 1.535472546,
+          "first_step_seconds": 1.500170757,
+          "test_accuracy": 0.933333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.036364559,
+          "first_step_seconds": 0.003934827,
+          "test_accuracy": 0.933333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.039918935,
+          "first_step_seconds": 0.00452653,
+          "test_accuracy": 0.933333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.052568274,
+          "first_step_seconds": 0.003921982,
+          "test_accuracy": 0.933333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.048995799,
+          "first_step_seconds": 0.004361341,
+          "test_accuracy": 0.933333333333,
+          "epochs": 200
+        }
+      ],
+      "Hasktorch": [
+        {
+          "training_seconds": 0.020189553999443888,
+          "first_step_seconds": 0.0021631379995596944,
+          "test_accuracy": 0.9333333333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.028445508000004338,
+          "first_step_seconds": 0.0008990750002340064,
+          "test_accuracy": 0.9333333333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.02095913399989513,
+          "first_step_seconds": 0.0010145360001843073,
+          "test_accuracy": 0.9333333333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.020155943000645493,
+          "first_step_seconds": 0.001000188000034541,
+          "test_accuracy": 0.9333333333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.025501440999505576,
+          "first_step_seconds": 0.0009076979995370493,
+          "test_accuracy": 0.9333333333333333,
+          "epochs": 200
+        }
+      ],
+      "Grenade": [
+        {
+          "training_seconds": 0.08700250199945003,
+          "first_step_seconds": 0.000992540999504854,
+          "test_accuracy": 0.9333333333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.0888368289997743,
+          "first_step_seconds": 0.001356346999273228,
+          "test_accuracy": 0.9333333333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.08826986900021438,
+          "first_step_seconds": 0.0006272380005611922,
+          "test_accuracy": 0.9333333333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.08574576799946954,
+          "first_step_seconds": 0.0005932249996476457,
+          "test_accuracy": 0.9333333333333333,
+          "epochs": 200
+        },
+        {
+          "training_seconds": 0.08786804999999731,
+          "first_step_seconds": 0.0013982580003357725,
+          "test_accuracy": 0.9333333333333333,
+          "epochs": 200
+        }
+      ]
+    },
+    "MNIST \u00b7 MLP": {
+      "Synapse": [
+        {
+          "training_seconds": 2.2314963779999744,
+          "first_step_seconds": 0.5477192860007563,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 1.4108032920003097,
+          "first_step_seconds": 0.009312141000009433,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 1.5228466750004372,
+          "first_step_seconds": 0.009116143000028387,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 1.6748933700000634,
+          "first_step_seconds": 0.009184166000522964,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 1.6123672639996585,
+          "first_step_seconds": 0.008759049999753188,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        }
+      ],
+      "Hasktorch": [
+        {
+          "training_seconds": 1.0284351059999608,
+          "first_step_seconds": 0.006472039000072982,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 0.9964163300001019,
+          "first_step_seconds": 0.004365253000287339,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 0.9802955140003178,
+          "first_step_seconds": 0.0036589750006896793,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 0.9872828170000503,
+          "first_step_seconds": 0.003579066999918723,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 0.9815703019994544,
+          "first_step_seconds": 0.006739614999787591,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        }
+      ],
+      "Grenade": [
+        {
+          "training_seconds": 30.748365272999763,
+          "first_step_seconds": 0.027143526999680034,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 31.5139028829999,
+          "first_step_seconds": 0.027558656000110204,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 31.223217575999115,
+          "first_step_seconds": 0.029630211999574385,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 30.417730248000225,
+          "first_step_seconds": 0.02748384300048201,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 30.304677498000274,
+          "first_step_seconds": 0.02705098100068426,
+          "test_accuracy": 0.9435999999999997,
+          "epochs": 3
+        }
+      ]
+    },
+    "MNIST \u00b7 CNN": {
+      "Synapse": [
+        {
+          "training_seconds": 17.733450445000017,
+          "first_step_seconds": 1.2514118079998298,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 16.624862527000005,
+          "first_step_seconds": 0.025951603000066825,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 16.74367856599929,
+          "first_step_seconds": 0.027404079000007187,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 17.090878469999552,
+          "first_step_seconds": 0.026955317000101786,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 16.860739024000395,
+          "first_step_seconds": 0.026627936999830126,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        }
+      ],
+      "Hasktorch": [
+        {
+          "training_seconds": 9.012090942000214,
+          "first_step_seconds": 0.013300665000315348,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 9.12009334800041,
+          "first_step_seconds": 0.01111110399961035,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 9.005359558000237,
+          "first_step_seconds": 0.010939877999589953,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 8.962885450000613,
+          "first_step_seconds": 0.01070198000070377,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 8.970881040999302,
+          "first_step_seconds": 0.011626225999862072,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        }
+      ],
+      "Grenade": [
+        {
+          "training_seconds": 25.74696018299983,
+          "first_step_seconds": 0.01651542099989456,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 25.60532700299973,
+          "first_step_seconds": 0.015728284999568132,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 25.65150274899952,
+          "first_step_seconds": 0.01679194499956793,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 25.693205630000193,
+          "first_step_seconds": 0.0162719139998444,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 25.627442681000502,
+          "first_step_seconds": 0.015452288999767916,
+          "test_accuracy": 0.9494999999999996,
+          "epochs": 3
+        }
+      ]
+    },
+    "MNIST \u00b7 LSTM": {
+      "Synapse": [
+        {
+          "training_seconds": 23.746305903000575,
+          "first_step_seconds": 3.4506685450005534,
+          "test_accuracy": 0.8731000000000002,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 21.5660788339992,
+          "first_step_seconds": 0.033437118999245286,
+          "test_accuracy": 0.8731000000000002,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 21.379650821000723,
+          "first_step_seconds": 0.03328577000047517,
+          "test_accuracy": 0.8731000000000002,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 21.529297944000064,
+          "first_step_seconds": 0.03549971399934293,
+          "test_accuracy": 0.8731000000000002,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 21.164650002999224,
+          "first_step_seconds": 0.03709162299946911,
+          "test_accuracy": 0.8731000000000002,
+          "epochs": 3
+        }
+      ],
+      "Hasktorch": [
+        {
+          "training_seconds": 7.775149297000098,
+          "first_step_seconds": 0.006187616000715934,
+          "test_accuracy": 0.8633000000000002,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 7.7541040380001505,
+          "first_step_seconds": 0.005913064999731432,
+          "test_accuracy": 0.8633000000000002,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 8.40613071000007,
+          "first_step_seconds": 0.006604868999602331,
+          "test_accuracy": 0.8633000000000002,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 8.419803392999711,
+          "first_step_seconds": 0.006311707999884675,
+          "test_accuracy": 0.8633000000000002,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 8.236511690999578,
+          "first_step_seconds": 0.00601280799946835,
+          "test_accuracy": 0.8633000000000002,
+          "epochs": 3
+        }
+      ],
+      "Grenade*": [
+        {
+          "training_seconds": 88.29523905300084,
+          "first_step_seconds": 0.04921799700059637,
+          "test_accuracy": 0.6921,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 94.54851921600039,
+          "first_step_seconds": 0.04959782500009169,
+          "test_accuracy": 0.6921,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 95.28043815500041,
+          "first_step_seconds": 0.05340804699972068,
+          "test_accuracy": 0.6921,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 96.32227817900002,
+          "first_step_seconds": 0.052110659000391024,
+          "test_accuracy": 0.6921,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 95.33384173600007,
+          "first_step_seconds": 0.05280928399952245,
+          "test_accuracy": 0.6921,
+          "epochs": 3
+        }
+      ]
+    },
+    "MNIST \u00b7 ViT": {
+      "Synapse": [
+        {
+          "training_seconds": 42.55825217800157,
+          "first_step_seconds": 0.24326823800038255,
+          "test_accuracy": 0.8264000000000001,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 43.52640126799997,
+          "first_step_seconds": 0.2619565810000495,
+          "test_accuracy": 0.8264000000000001,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 42.92811663400062,
+          "first_step_seconds": 0.24809342300068238,
+          "test_accuracy": 0.8264000000000001,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 40.48191879800106,
+          "first_step_seconds": 0.24804643300012685,
+          "test_accuracy": 0.8264000000000001,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 40.723740022998754,
+          "first_step_seconds": 0.23323585300022387,
+          "test_accuracy": 0.8264000000000001,
+          "epochs": 3
+        }
+      ],
+      "Hasktorch": [
+        {
+          "training_seconds": 20.06661209000049,
+          "first_step_seconds": 0.0211130019997654,
+          "test_accuracy": 0.8264,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 19.13985354000033,
+          "first_step_seconds": 0.02404107300026226,
+          "test_accuracy": 0.8264,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 18.722557068000242,
+          "first_step_seconds": 0.021964603000014904,
+          "test_accuracy": 0.8264,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 18.840857032000713,
+          "first_step_seconds": 0.02082491600049252,
+          "test_accuracy": 0.8264,
+          "epochs": 3
+        },
+        {
+          "training_seconds": 18.23120820800068,
+          "first_step_seconds": 0.019367247999980464,
+          "test_accuracy": 0.8264,
+          "epochs": 3
+        }
+      ]
+    }
+  }
+}

@@ -102,12 +102,15 @@ validate task datasetCounts framework count result = do
             pooling <- getField "pooling" result
             unless (pooling == if model == CNN then "max" else "none") $
                 fail "Unexpected MNIST pooling mode"
-            pure
-                [ ("losses", count * (trainCount `div` 100))
-                , ("first_step_parameters", parameterCount task)
-                , ("initial_logits", 1000)
-                , ("epoch_losses", count)
-                ]
+            pure $
+                if differentArchitecture task framework
+                    then []
+                    else
+                        [ ("losses", count * (trainCount `div` 100))
+                        , ("first_step_parameters", parameterCount task)
+                        , ("initial_logits", 1000)
+                        , ("epoch_losses", count)
+                        ]
         _ -> fail "Missing MNIST dataset counts"
     forM_ sizes $ \(field, size) -> do
         values <- getField field result :: IO [Double]
@@ -118,15 +121,20 @@ validate task datasetCounts framework count result = do
     first <- getField "first_step_seconds" result
     total <- getField "training_seconds" result :: IO Double
     unless (first <= total) $ fail "First step exceeds total training time"
-    loss <- getField "test_loss" result
+    unless (differentArchitecture task framework) $ do
+        loss <- getField "test_loss" result
+        unless (finite loss && loss >= 0) $ fail "Invalid test loss"
     accuracy <- getField "test_accuracy" result
-    unless (finite loss && loss >= 0) $ fail "Invalid test loss"
     unless (finite accuracy && accuracy >= 0 && accuracy <= 1) $ fail "Invalid accuracy"
+
+differentArchitecture :: Task -> String -> Bool
+differentArchitecture (Mnist LSTM) "grenade" = True
+differentArchitecture _ _ = False
 
 compareTrial :: Task -> [(String, Object)] -> IO JSON.JSValue
 compareTrial task results = do
     reference <- lookupField "hasktorch" results
-    errors <- forM [(name, fields) | (name, fields) <- results, name /= "hasktorch"] $ \(name, fields) -> do
+    errors <- forM [(name, fields) | (name, fields) <- results, name /= "hasktorch", not (differentArchitecture task name)] $ \(name, fields) -> do
         let check label a b =
                 unless (close a b) $ fail $ name ++ " vs hasktorch: numerical comparison failed for " ++ label
         let epochFields = case task of
@@ -217,8 +225,8 @@ runComparison :: Task -> Options -> IO ()
 runComparison task options = do
     case (task, grenade options) of
         (Mnist model, Just _)
-            | model == LSTM || model == ViT ->
-                fail "Grenade supports only Iris, MNIST MLP and MNIST CNN in this suite"
+            | model == ViT ->
+                fail "Grenade does not support MNIST ViT"
         _ -> pure ()
     let threadCount = threads options
         workers = fromMaybe threadCount (accelerateWorkers options)

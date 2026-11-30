@@ -14,7 +14,6 @@ import Text.JSON qualified as JSON
 import Text.Read (readMaybe)
 import Torch qualified
 import Torch.Internal.Cast (cast2, cast3, cast4)
-import Torch.Internal.Managed.Native.Native12 qualified as Attention
 import Torch.Internal.Managed.Native.Native2 qualified as Normalization
 import Torch.Internal.Managed.Native.Native7 qualified as Native
 import Torch.Internal.Managed.Type.Scalar (newScalar_d)
@@ -59,7 +58,8 @@ forward ps input = case ps of
             q = heads qw qb
             k = heads kw kb
             v = heads vw vb
-            attended = unsafePerformIO $ cast3 Attention.scaled_dot_product_attention_ttt q k v
+            scores = Torch.matmul q (Torch.transpose (Torch.Dim 2) (Torch.Dim 3) k) / Torch.asTensor (sqrt 8 :: Double)
+            attended = Torch.matmul (Torch.softmax (Torch.Dim 3) scores) v
             merged = Torch.reshape [-1, 49, 16] $ Torch.contiguous $ Torch.transpose (Torch.Dim 1) (Torch.Dim 2) attended
             residual = x + project pw pb merged
             normalized = norm n2w n2b residual

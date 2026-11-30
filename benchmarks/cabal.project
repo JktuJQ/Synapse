@@ -22,4 +22,4 @@ source-repository-package
 source-repository-package
     type: git
     location: https://github.com/JktuJQ/Synapse.git
-    tag: 72d287748cccea9eb4819cb8e4ff6b54b3046252
+    tag: bf8e36194831663a8438af23cc7a431f0482088c
