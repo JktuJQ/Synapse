@@ -36,9 +36,8 @@ benchmark :: FilePath -> Int -> IO ()
 benchmark directory epochs = do
     start <- seconds
     training <- readSamples directory "train"
-    testing <- readSamples directory "test"
     let initial = evalRand ((,) <$> createRandom <*> createRandom) (mkStdGen 17)
-    _ <- evaluate $ modelTotal initial
+    evaluate $ forceModel initial
     case chunks 100 training of
         [] -> fail "Empty training set"
         first : rest -> do
@@ -48,6 +47,7 @@ benchmark directory epochs = do
             afterEpoch <- foldM update afterFirst rest
             final <- foldM (\model _ -> foldM update model (first : rest)) afterEpoch [2 .. epochs]
             trainingEnd <- seconds
+            testing <- readSamples directory "test"
             let correct (image, label) =
                     snd (maximum $ zip (values $ classify final image) [0 ..]) == label
             accuracy <- evaluate $ fromIntegral (length $ filter correct testing) / fromIntegral (length testing)
@@ -76,7 +76,7 @@ update model@(recurrent, classifier) samples = do
             foldl' (\total sample -> addGradients total (sampleGradient model scale sample)) zeroGradients samples
         settings = LearningParameters 0.1 0 0
         next = (runUpdate settings recurrent recurrentGradient, runUpdate settings classifier classifierGradient)
-    _ <- evaluate $ modelTotal next
+    evaluate $ forceModel next
     pure next
 
 forwardStep :: LSTM 28 16 -> S ('D1 16) -> S ('D1 28) -> (StepTape, S ('D1 16), S ('D1 16))
@@ -143,25 +143,23 @@ zeroGradients = (zeroLstm, FullyConnected' 0 0)
 zeroLstm :: LSTMWeights 28 16
 zeroLstm = LSTMWeights 0 0 0 0 0 0 0 0 0 0 0
 
-modelTotal :: Model -> Double
-modelTotal (LSTM (LSTMWeights wf uf bf wi ui bi wo uo bo wc bc) _, FullyConnected (FullyConnected' b w) _) =
-    sum $
-        map
-            LA.sumElements
-            [ H.extract bf
-            , H.extract bi
-            , H.extract bo
-            , H.extract bc
-            , H.extract b
-            , LA.flatten $ H.extract wf
-            , LA.flatten $ H.extract uf
-            , LA.flatten $ H.extract wi
-            , LA.flatten $ H.extract ui
-            , LA.flatten $ H.extract wo
-            , LA.flatten $ H.extract uo
-            , LA.flatten $ H.extract wc
-            , LA.flatten $ H.extract w
-            ]
+-- Evaluate the updated parameter buffers without traversing their elements.
+forceModel :: Model -> ()
+forceModel (LSTM (LSTMWeights wf uf bf wi ui bi wo uo bo wc bc) _, FullyConnected (FullyConnected' b w) _) =
+        H.extract bf `seq`
+        H.extract bi `seq`
+        H.extract bo `seq`
+        H.extract bc `seq`
+        H.extract b `seq`
+        H.extract wf `seq`
+        H.extract uf `seq`
+        H.extract wi `seq`
+        H.extract ui `seq`
+        H.extract wo `seq`
+        H.extract uo `seq`
+        H.extract wc `seq`
+        H.extract w `seq`
+        ()
 
 values :: S ('D1 n) -> [Double]
 values (S1D tensor) = LA.toList $ H.extract tensor

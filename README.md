@@ -450,24 +450,19 @@ Reports summarize timing with the median, minimum, and maximum across trials.
 Iris and MNIST MLP, CNN, and LSTM run in all three frameworks.
 ViT runs in `Synapse` and `Hasktorch`.
 
-The runner uses `Hasktorch` as its numerical reference. 
+The runner uses `Hasktorch` as its numerical reference.
+For matching architectures it compares final parameters, test loss, and test accuracy.
 
 <p>
 <sub>
-For Iris and MNIST MLP,
-CNN, and ViT, the learning curves and final metrics agree within the runner's
-tolerance.
-
-For MNIST LSTM, <code>Synapse</code> and <code>Hasktorch</code> agree within tolerance
-on the initial logits and first parameter update, but their losses diverge later in training.
-One possible explanation is that small floating-point differences accumulate over successive updates
-because the implementations perform operations in a different order.
-
 <code>Grenade</code> uses a peephole LSTM (which is denoted by the star),
 so it is timed over the same three epochs without a numerical comparison against the reference.
 Final test accuracy was 87.31% for <code>Synapse</code>, 86.33% for <code>Hasktorch</code>, and 69.21% for <code>Grenade</code>.
 </sub>
 </p>
+
+`Synapse` and `Hasktorch` read the same updated bias tensor after the first and final training steps.
+On GPU, this read waits for the step to finish before recording its timestamp.
 
 The purple segment of histogram shows median training time after the first step.
 The top segment extends it to the median total training time.

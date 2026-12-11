@@ -3,7 +3,7 @@ module Main (main) where
 import BenchmarkDevice
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
-import Control.Monad (foldM, unless, void, when, zipWithM_)
+import Control.Monad (foldM, unless, void, zipWithM_)
 import Data.Version (showVersion)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Environment (getArgs)
@@ -61,22 +61,19 @@ experiment target =
             _ <- evaluate $ sum $ tensorValues x
             _ <- evaluate (Torch.asValue (Torch.sumAll y) :: Int)
             pure $ Batch x y
+        , synchronize = finishUpdate . detachedParameters
         , parameterValues = \model ->
             evaluate $ force $ concat $ zipWith canonical [0 :: Int ..] $ detachedParameters model
-        , predict = \model batch ->
-            evaluate $ force $ tensorValues $ forward (detachedParameters model) $ inputs batch
         , trainBatch = \model batch -> do
             let logits = forward (map Torch.toDependent $ parameters model) $ inputs batch
             loss <- crossEntropy logits $ targets batch
-            value <- evaluate (Torch.asValue loss :: Double)
             gradients <- evaluate $ Torch.gradWithOptions (Torch.GradOptions False False False) loss (parameters model)
             alpha <- newScalar_d (-0.1)
             zipWithM_
                 (\tensor gradient -> void (cast3 tensor_add__ts tensor gradient alpha :: IO Torch.Tensor))
                 (detachedParameters model)
                 gradients
-            finishUpdate target (detachedParameters model)
-            pure (value, model)
+            pure model
         , validateBatch = \model batch -> do
             let logits = forward (detachedParameters model) $ inputs batch
                 predictions = Torch.argmax (Torch.Dim 1) Torch.RemoveDim logits
@@ -118,35 +115,27 @@ data Experiment model batch = Experiment
     , executionNotes :: String
     , loadParameters :: FilePath -> IO model
     , prepareBatch :: [[Double]] -> [Int] -> IO batch
+    , synchronize :: model -> IO ()
     , parameterValues :: model -> IO [Double]
-    , predict :: model -> batch -> IO [Double]
-    , trainBatch :: model -> batch -> IO (Double, model)
+    , trainBatch :: model -> batch -> IO model
     , validateBatch :: model -> batch -> IO (Double, Double)
     }
 
 runIris :: String -> Experiment model batch -> FilePath -> Int -> IO ()
 runIris device spec directory epochs = do
     unless (epochs > 0) $ fail "Epochs must be positive"
-    training <- loadBatch "train.csv" 120
-    testing <- loadBatch "test.csv" 30
-    initial <- loadParameters spec directory
     setupStart <- seconds
-    logits <- predict spec initial training
-    _ <- evaluate $ sum logits
+    training <- loadBatch "train.csv" 120
+    initial <- loadParameters spec directory
     setupEnd <- seconds
-    (firstLoss, firstParameters) <- update initial training
-    firstValues <- parameterValues spec firstParameters
-    _ <- evaluate $ sum firstValues
+    firstParameters <- trainBatch spec initial training
+    synchronize spec firstParameters
     firstEnd <- seconds
-    (finalParameters, losses) <-
-        foldM
-            ( \(parameters, history) _ -> do
-                (loss, next) <- update parameters training
-                pure (next, loss : history)
-            )
-            (firstParameters, [firstLoss])
-            [2 .. epochs]
+    finalParameters <- foldM (\p _ -> trainBatch spec p training) firstParameters [2 .. epochs]
+    synchronize spec finalParameters
     trainingEnd <- seconds
+    testing <- loadBatch "test.csv" 30
+    finalValues <- parameterValues spec finalParameters
     (testLoss, accuracy) <- validateBatch spec finalParameters testing
     putStrLn $
         JSON.encode $
@@ -162,9 +151,7 @@ runIris device spec directory epochs = do
                 , ("setup_seconds", JSON.showJSON $ setupEnd - setupStart)
                 , ("first_step_seconds", JSON.showJSON $ firstEnd - setupEnd)
                 , ("training_seconds", JSON.showJSON $ trainingEnd - setupEnd)
-                , ("initial_logits", JSON.showJSON logits)
-                , ("first_step_parameters", JSON.showJSON firstValues)
-                , ("losses", JSON.showJSON $ reverse losses)
+                , ("final_parameters", JSON.showJSON finalValues)
                 , ("test_loss", JSON.showJSON testLoss)
                 , ("test_accuracy", JSON.showJSON accuracy)
                 ]
@@ -174,10 +161,6 @@ runIris device spec directory epochs = do
         samples <- mapM parseRow rows
         unless (length samples == count) $ fail "Unexpected Iris sample count"
         prepareBatch spec (map fst samples) (map snd samples)
-    update parameters batch = do
-        (loss, next) <- trainBatch spec parameters batch
-        when (isNaN loss || isInfinite loss) $ fail "Nonfinite loss"
-        pure (loss, next)
     parseRow row = case words $ map (\c -> if c == ',' then ' ' else c) row of
         [a, b, c, d, label] -> case (traverse readMaybe [a, b, c, d], readMaybe label) of
             (Just features, Just target) | target >= 0 && target < 3 -> pure (features, target)

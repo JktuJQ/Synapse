@@ -38,16 +38,16 @@ trainingStep
     :: Parameters T.Tensor
     -> T.Tensor '[120, 4] Double
     -> T.Tensor '[120] Int
-    -> (T.Tensor '[] Double, Parameters T.Tensor)
+    -> Parameters T.Tensor
 trainingStep parameters features targets =
     let objective
             :: AG.Context s
             => Parameters (AG.Tensor s)
             -> AG.Tensor s '[] Double
         objective p = NN.unsafeCrossEntropy @1 T.mean (predict p $ AG.constant features) targets
-        (loss, gradients) = AG.backprop objective parameters
+        (_, gradients) = AG.backprop objective parameters
         updated = NN.evalState (NN.optimizerStep (NN.SGD 0.1) parameters gradients) ()
-     in (loss, updated)
+     in updated
 
 readSamples
     :: FilePath
@@ -99,43 +99,38 @@ main = do
 
 runIris :: FilePath -> Int -> IO ()
 runIris directory epochs = do
+    setupStart <- seconds
     (device, backend) <- benchmarkDevice
     unless (epochs > 0) $ fail "Epoch count must be positive"
     (trainFeatures, trainTargets) <- readSamples (directory </> "train.csv") 120
-    (testFeatures, testTargets) <- readSamples (directory </> "test.csv") 30
     parameters <- readParameters $ directory </> "weights.txt"
     let features = T.fromListData @'[120, 4] trainFeatures
         targets = T.fromListData @'[120] trainTargets
-        testInput = T.fromListData @'[30, 4] testFeatures
-        testLabels = T.fromListData @'[30] testTargets
-        infer = T.run backend $ \p x -> predict p x
         step = T.run backend trainingStep
         validate = T.run backend $ \p x y ->
             let logits = predict p x
              in (NN.unsafeCrossEntropy @1 T.mean logits y, NN.accuracy @1 logits y)
-    _ <- evaluate $ sum trainFeatures + sum testFeatures + sum (parameterValues parameters)
-    setupStart <- seconds
-    let logits = T.toList $ infer parameters features
-    _ <- evaluate $ sum logits
+    _ <- evaluate $ sum trainFeatures + sum (parameterValues parameters)
     setupEnd <- seconds
-    (firstLoss, firstParameters) <- forceStep step parameters features targets
+    let update p = evaluate $ step p features targets
+        synchronize = finishUpdate . NN.denseBias . output
+    firstParameters <- update parameters
+    synchronize firstParameters
     firstEnd <- seconds
-    (finalParameters, losses) <-
-        foldM
-            ( \(p, history) _ -> do
-                (loss, next) <- forceStep step p features targets
-                pure (next, loss : history)
-            )
-            (firstParameters, [firstLoss])
-            [2 .. epochs]
+    finalParameters <- foldM (\p _ -> update p) firstParameters [2 .. epochs]
+    synchronize finalParameters
     trainingEnd <- seconds
+    (testFeatures, testTargets) <- readSamples (directory </> "test.csv") 30
+    let testInput = T.fromListData @'[30, 4] testFeatures
+        testLabels = T.fromListData @'[30] testTargets
+    let finalValues = parameterValues finalParameters
     let (testLoss, accuracy) = validate finalParameters testInput testLabels
     measuredLoss <- evaluate $ sum $ T.toList testLoss
     measuredAccuracy <- evaluate $ sum $ T.toList accuracy
     printf
         ( "{\"framework\":\"synapse\",\"device\":\"%s\",\"dtype\":\"float64\",\"epochs\":%d,"
             ++ "\"setup_seconds\":%.9f,\"first_step_seconds\":%.9f,\"training_seconds\":%.9f,"
-            ++ "\"initial_logits\":%s,\"first_step_parameters\":%s,\"losses\":%s,"
+            ++ "\"final_parameters\":%s,"
             ++ "\"test_loss\":%.12f,\"test_accuracy\":%.12f}\n"
         )
         device
@@ -143,14 +138,6 @@ runIris directory epochs = do
         (setupEnd - setupStart)
         (firstEnd - setupEnd)
         (trainingEnd - setupEnd)
-        (show logits)
-        (show $ parameterValues firstParameters)
-        (show $ reverse losses)
+        (show finalValues)
         measuredLoss
         measuredAccuracy
-  where
-    forceStep step parameters features targets = do
-        let (loss, updated) = step parameters features targets
-        value <- evaluate $ sum $ T.toList loss
-        _ <- evaluate $ sum $ parameterValues updated
-        pure (value, updated)

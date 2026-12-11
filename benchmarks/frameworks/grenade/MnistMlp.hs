@@ -4,7 +4,7 @@ module Main (main) where
 
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
-import Control.Monad (foldM, forM, unless, when)
+import Control.Monad (foldM, forM, unless)
 import Data.ByteString qualified as BS
 import Data.Maybe (fromMaybe)
 import Data.Proxy (Proxy (..))
@@ -62,8 +62,6 @@ experiment file =
             _ <- evaluate $ sum labels
             pure $ Batch vectors labels
         , parameterValues = evaluate . force . modelValues
-        , predict = \model batch ->
-            evaluate $ force $ concatMap (outputValues . snd . runNetwork model) $ inputs batch
         , trainBatch = updateBatch
         , validateBatch = \model batch -> do
             let examples = inputs batch
@@ -83,34 +81,34 @@ modelValues
         matrixValues :: (KnownNat n, KnownNat m) => H.L n m -> [Double]
         matrixValues = LA.toList . LA.flatten . LA.tr . H.extract
 
-modelTotal :: (KnownNat i, KnownNat h, KnownNat o) => MLP i h o -> Double
-modelTotal
+-- Evaluate the updated parameter buffers without traversing their elements.
+forceModel :: (KnownNat i, KnownNat h, KnownNat o) => MLP i h o -> ()
+forceModel
     (FullyConnected (FullyConnected' b1 w1) _ :~> Tanh :~> FullyConnected (FullyConnected' b2 w2) _ :~> NNil) =
-        LA.sumElements (H.extract b1)
-            + LA.sumElements (H.extract w1)
-            + LA.sumElements (H.extract b2)
-            + LA.sumElements (H.extract w2)
+        H.extract b1 `seq`
+        H.extract w1 `seq`
+        H.extract b2 `seq`
+        H.extract w2 `seq`
+        ()
 
 updateBatch
     :: forall i h o
      . (KnownNat i, KnownNat h, KnownNat o)
     => MLP i h o
     -> Batch i
-    -> IO (Double, MLP i h o)
+    -> IO (MLP i h o)
 updateBatch model (Batch examples labels) = do
     let count = fromIntegral $ length examples
         one input label =
             let (tape, output) = runNetwork model input
-                (sampleLoss, seed) = crossEntropy (outputValues output) label
+                (_, seed) = crossEntropy (outputValues output) label
                 (gradient, _) = runGradient model tape $ S1D $ staticVector @o $ map (/ count) seed
-             in (sampleLoss / count, gradient)
+             in gradient
         results = zipWith one examples labels
-        gradients = foldl1 addGradients $ map snd results
+        gradients = foldl1 addGradients results
         updated = applyUpdate (LearningParameters 0.1 0 0) model gradients
-        loss = sum $ map fst results
-    _ <- evaluate loss
-    _ <- evaluate $ modelTotal updated
-    pure (loss, updated)
+    evaluate $ forceModel updated
+    pure updated
 
 addGradients
     :: (KnownNat i, KnownNat h, KnownNat o)
@@ -169,8 +167,7 @@ data Experiment model batch = Experiment
     , loadParameters :: FilePath -> IO model
     , prepareBatch :: [[Double]] -> [Int] -> IO batch
     , parameterValues :: model -> IO [Double]
-    , predict :: model -> batch -> IO [Double]
-    , trainBatch :: model -> batch -> IO (Double, model)
+    , trainBatch :: model -> batch -> IO model
     , validateBatch :: model -> batch -> IO (Double, Double)
     }
 
@@ -189,33 +186,22 @@ runTask
     -> IO ()
 runTask spec directory task epochs = do
     unless (epochs > 0) $ fail "Epochs must be positive"
+    setupStart <- seconds
     training <- loadBatches spec directory True
-    testing <- loadBatches spec directory False
     initial <- loadParameters spec directory
     first <- case training of
         x : _ -> pure x
         [] -> fail "Empty training dataset"
-    setupStart <- seconds
-    logits <- predict spec initial first
-    _ <- evaluate $ sum logits
     setupEnd <- seconds
-    (firstLoss, firstParameters) <- update initial first
-    firstValues <- parameterValues spec firstParameters
-    _ <- evaluate $ sum firstValues
+    firstParameters <- trainBatch spec initial first
     firstEnd <- seconds
-    (afterFirst, firstHistory) <- train firstParameters [firstLoss] $ drop 1 training
-    (finalParameters, histories) <-
-        foldM
-            ( \(parameters, history) _ -> do
-                (next, losses) <- train parameters [] training
-                pure (next, reverse losses : history)
-            )
-            (afterFirst, [reverse firstHistory])
-            [2 .. epochs]
+    afterFirstEpoch <- foldM (trainBatch spec) firstParameters $ drop 1 training
+    finalParameters <- foldM (\p _ -> foldM (trainBatch spec) p training) afterFirstEpoch [2 .. epochs]
     trainingEnd <- seconds
+    testing <- loadBatches spec directory False
+    finalValues <- parameterValues spec finalParameters
     measurements <- mapM (validateBatch spec finalParameters) testing
     let mean values = sum values / fromIntegral (length values)
-        orderedHistory = reverse histories
         batchSize = 100
         fields =
             [ ("framework", JSON.showJSON $ framework spec)
@@ -232,28 +218,11 @@ runTask spec directory task epochs = do
             , ("setup_seconds", JSON.showJSON $ setupEnd - setupStart)
             , ("first_step_seconds", JSON.showJSON $ firstEnd - setupEnd)
             , ("training_seconds", JSON.showJSON $ trainingEnd - setupEnd)
-            , ("initial_logits", JSON.showJSON logits)
-            , ("first_step_parameters", JSON.showJSON firstValues)
-            , ("losses", JSON.showJSON $ concat orderedHistory)
+            , ("final_parameters", JSON.showJSON finalValues)
             , ("test_loss", JSON.showJSON $ mean $ map fst measurements)
             , ("test_accuracy", JSON.showJSON $ mean $ map snd measurements)
             ]
-        epochFields = [("epoch_losses", JSON.showJSON $ map mean orderedHistory)]
-    putStrLn $ JSON.encode $ JSON.makeObj $ fields ++ epochFields
-  where
-    update parameters batch = do
-        (loss, next) <- trainBatch spec parameters batch
-        _ <- evaluate loss
-        whenNonfinite loss
-        pure (loss, next)
-    train parameters history =
-        foldM
-            ( \(p, losses) batch -> do
-                (loss, next) <- update p batch
-                pure (next, loss : losses)
-            )
-            (parameters, history)
-    whenNonfinite value = when (isNaN value || isInfinite value) $ fail "Nonfinite loss"
+    putStrLn $ JSON.encode $ JSON.makeObj fields
 
 seconds :: IO Double
 seconds = (/ 1e9) . fromIntegral <$> getMonotonicTimeNSec

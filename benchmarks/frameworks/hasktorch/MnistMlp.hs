@@ -3,7 +3,7 @@ module Main (main) where
 import BenchmarkDevice
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
-import Control.Monad (foldM, forM, unless, void, when, zipWithM_)
+import Control.Monad (foldM, forM, unless, void, zipWithM_)
 import Data.ByteString qualified as BS
 import Data.Version (showVersion)
 import GHC.Clock (getMonotonicTimeNSec)
@@ -74,14 +74,12 @@ experiment target task shapes transposed forwardPass =
             _ <- evaluate $ sum $ tensorValues x
             _ <- evaluate (Torch.asValue (Torch.sumAll y) :: Int)
             pure $ Batch x y
+        , synchronize = finishUpdate . detachedParameters
         , parameterValues = \model ->
             evaluate $ force $ concat $ zipWith canonical [0 :: Int ..] $ detachedParameters model
-        , predict = \model batch ->
-            evaluate $ force $ tensorValues $ forwardPass (detachedParameters model) $ inputs batch
         , trainBatch = \model batch -> do
             let logits = forwardPass (map Torch.toDependent $ parameters model) $ inputs batch
             loss <- crossEntropy logits $ targets batch
-            value <- evaluate (Torch.asValue loss :: Double)
             gradients <- evaluate $ Torch.gradWithOptions (Torch.GradOptions False False False) loss (parameters model)
             alpha <- newScalar_d (-0.1)
             -- The detached tensors share storage with the gradient-tracked leaves.
@@ -89,8 +87,7 @@ experiment target task shapes transposed forwardPass =
                 (\tensor gradient -> void (cast3 tensor_add__ts tensor gradient alpha :: IO Torch.Tensor))
                 (detachedParameters model)
                 gradients
-            finishUpdate target (detachedParameters model)
-            pure (value, model)
+            pure model
         , validateBatch = \model batch -> do
             let logits = forwardPass (detachedParameters model) $ inputs batch
                 predictions = Torch.argmax (Torch.Dim 1) Torch.RemoveDim logits
@@ -136,9 +133,9 @@ data Experiment model batch = Experiment
     , executionNotes :: String
     , loadParameters :: FilePath -> IO model
     , prepareBatch :: [[Double]] -> [Int] -> IO batch
+    , synchronize :: model -> IO ()
     , parameterValues :: model -> IO [Double]
-    , predict :: model -> batch -> IO [Double]
-    , trainBatch :: model -> batch -> IO (Double, model)
+    , trainBatch :: model -> batch -> IO model
     , validateBatch :: model -> batch -> IO (Double, Double)
     }
 
@@ -158,33 +155,24 @@ runTask
     -> IO ()
 runTask device spec directory task epochs = do
     unless (epochs > 0) $ fail "Epochs must be positive"
+    setupStart <- seconds
     training <- loadBatches spec directory True
-    testing <- loadBatches spec directory False
     initial <- loadParameters spec directory
     first <- case training of
         x : _ -> pure x
         [] -> fail "Empty training dataset"
-    setupStart <- seconds
-    logits <- predict spec initial first
-    _ <- evaluate $ sum logits
     setupEnd <- seconds
-    (firstLoss, firstParameters) <- update initial first
-    firstValues <- parameterValues spec firstParameters
-    _ <- evaluate $ sum firstValues
+    firstParameters <- trainBatch spec initial first
+    synchronize spec firstParameters
     firstEnd <- seconds
-    (afterFirst, firstHistory) <- train firstParameters [firstLoss] $ drop 1 training
-    (finalParameters, histories) <-
-        foldM
-            ( \(parameters, history) _ -> do
-                (next, losses) <- train parameters [] training
-                pure (next, reverse losses : history)
-            )
-            (afterFirst, [reverse firstHistory])
-            [2 .. epochs]
+    afterFirstEpoch <- foldM (trainBatch spec) firstParameters $ drop 1 training
+    finalParameters <- foldM (\p _ -> foldM (trainBatch spec) p training) afterFirstEpoch [2 .. epochs]
+    synchronize spec finalParameters
     trainingEnd <- seconds
+    testing <- loadBatches spec directory False
+    finalValues <- parameterValues spec finalParameters
     measurements <- mapM (validateBatch spec finalParameters) testing
     let mean values = sum values / fromIntegral (length values)
-        orderedHistory = reverse histories
         batchSize = 100
         fields =
             [ ("framework", JSON.showJSON $ framework spec)
@@ -201,28 +189,11 @@ runTask device spec directory task epochs = do
             , ("setup_seconds", JSON.showJSON $ setupEnd - setupStart)
             , ("first_step_seconds", JSON.showJSON $ firstEnd - setupEnd)
             , ("training_seconds", JSON.showJSON $ trainingEnd - setupEnd)
-            , ("initial_logits", JSON.showJSON logits)
-            , ("first_step_parameters", JSON.showJSON firstValues)
-            , ("losses", JSON.showJSON $ concat orderedHistory)
+            , ("final_parameters", JSON.showJSON finalValues)
             , ("test_loss", JSON.showJSON $ mean $ map fst measurements)
             , ("test_accuracy", JSON.showJSON $ mean $ map snd measurements)
             ]
-        epochFields = [("epoch_losses", JSON.showJSON $ map mean orderedHistory)]
-    putStrLn $ JSON.encode $ JSON.makeObj $ fields ++ epochFields
-  where
-    update parameters batch = do
-        (loss, next) <- trainBatch spec parameters batch
-        _ <- evaluate loss
-        whenNonfinite loss
-        pure (loss, next)
-    train parameters history =
-        foldM
-            ( \(p, losses) batch -> do
-                (loss, next) <- update p batch
-                pure (next, loss : losses)
-            )
-            (parameters, history)
-    whenNonfinite value = when (isNaN value || isInfinite value) $ fail "Nonfinite loss"
+    putStrLn $ JSON.encode $ JSON.makeObj fields
 
 seconds :: IO Double
 seconds = (/ 1e9) . fromIntegral <$> getMonotonicTimeNSec

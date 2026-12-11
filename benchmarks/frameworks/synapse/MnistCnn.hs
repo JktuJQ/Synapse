@@ -5,7 +5,7 @@ module Main (main) where
 
 import BenchmarkDevice
 import Control.Exception (evaluate)
-import Control.Monad (foldM, forM, unless, when)
+import Control.Monad (foldM, forM, unless)
 import Control.Monad.Trans.State.Strict (get, put)
 import Data.ByteString qualified as BS
 import Data.Word (Word32)
@@ -47,7 +47,7 @@ trainingStep
     :: KnownNat batch
     => T.Tensor '[batch, 784] Double
     -> T.Tensor '[batch] Int
-    -> NN.State (Parameters T.Tensor) (T.Tensor '[] Double)
+    -> NN.State (Parameters T.Tensor) ()
 trainingStep features targets = do
     parameters <- get
     let objective
@@ -55,9 +55,8 @@ trainingStep features targets = do
             => Parameters (AG.Tensor s)
             -> AG.Tensor s '[] Double
         objective p = NN.unsafeCrossEntropy @1 T.mean (predict p $ AG.constant features) targets
-        (loss, gradients) = AG.backprop objective parameters
+        (_, gradients) = AG.backprop objective parameters
     put $ NN.evalState (NN.optimizerStep (NN.SGD 0.1) parameters gradients) ()
-    pure loss
 
 experiment :: T.Backend -> Experiment (Parameters T.TensorData)
 experiment backend =
@@ -72,15 +71,15 @@ experiment backend =
                 Parameters
                     (NN.Convolution (T.fromListData filters) $ T.fromListData bias)
                     (NN.Dense (T.fromListData weights) $ T.fromListData outputBias)
+        , synchronize = finishUpdate . NN.denseBias . output
         , parameterValues = \(Parameters (NN.Convolution filters bias) (NN.Dense weights outputBias)) ->
             T.toList filters ++ T.toList bias ++ T.toList weights ++ T.toList outputBias
-        , infer = T.run backend predict
         , step = \parameters batch -> preparedStep parameters (features batch) (targets batch)
         , validate = \parameters batch -> preparedValidation parameters (features batch) (targets batch)
         }
   where
     preparedStep = T.run backend $ \parameters features targets ->
-        NN.runState (trainingStep features targets) parameters
+        snd $ NN.runState (trainingStep features targets) parameters
     preparedValidation = T.run backend $ \parameters features targets ->
         let logits = predict parameters features
          in (NN.unsafeCrossEntropy @1 T.mean logits targets, NN.accuracy @1 logits targets)
@@ -149,9 +148,9 @@ readWeights path count = do
 data Experiment parameters = Experiment
     { modelName :: String
     , initialParameters :: FilePath -> IO parameters
+    , synchronize :: parameters -> IO ()
     , parameterValues :: parameters -> [Double]
-    , infer :: parameters -> T.TensorData '[100, 784] Double -> T.TensorData '[100, 10] Double
-    , step :: parameters -> Batch -> (T.TensorData '[] Double, parameters)
+    , step :: parameters -> Batch -> parameters
     , validate :: parameters -> Batch -> (T.TensorData '[] Double, T.TensorData '[] Double)
     }
 
@@ -173,34 +172,24 @@ runTraining
     -> IO ()
 runTraining device spec directory epochs = do
     unless (epochs > 0) $ fail "Epoch count must be positive"
+    setupStart <- seconds
     training <- readBatches directory "train"
-    testing <- readBatches directory "test"
     parameters <- initialParameters spec directory
     first <- case training of
         batch : _ -> pure batch
         [] -> fail "Empty training dataset"
-    setupStart <- seconds
-    let logits = T.toList $ infer spec parameters $ features first
-    _ <- evaluate $ sum logits
     setupEnd <- seconds
-    (firstLoss, firstParameters) <- update parameters first
-    let firstValues = parameterValues spec firstParameters
-    _ <- evaluate $ sum firstValues
+    firstParameters <- update parameters first
+    synchronize spec firstParameters
     firstEnd <- seconds
-    (afterFirstEpoch, firstHistory) <- train firstParameters [firstLoss] $ drop 1 training
-    (finalParameters, histories) <-
-        foldM
-            ( \(p, history) _ -> do
-                (next, losses) <- train p [] training
-                pure (next, reverse losses : history)
-            )
-            (afterFirstEpoch, [reverse firstHistory])
-            [2 .. epochs]
+    afterFirstEpoch <- foldM update firstParameters $ drop 1 training
+    finalParameters <- foldM (\p _ -> foldM update p training) afterFirstEpoch [2 .. epochs]
+    synchronize spec finalParameters
     trainingEnd <- seconds
+    testing <- readBatches directory "test"
+    let finalValues = parameterValues spec finalParameters
     measurements <- mapM (measure finalParameters) testing
     let average = (/ fromIntegral (length measurements)) . sum
-        losses = concat $ reverse histories
-        epochLosses = map ((/ fromIntegral (length training)) . sum) $ reverse histories
     putStrLn $
         JSON.encode $
             JSON.makeObj
@@ -215,26 +204,13 @@ runTraining device spec directory epochs = do
                 , ("setup_seconds", JSON.showJSON $ setupEnd - setupStart)
                 , ("first_step_seconds", JSON.showJSON $ firstEnd - setupEnd)
                 , ("training_seconds", JSON.showJSON $ trainingEnd - setupEnd)
-                , ("initial_logits", JSON.showJSON logits)
-                , ("first_step_parameters", JSON.showJSON firstValues)
-                , ("losses", JSON.showJSON losses)
-                , ("epoch_losses", JSON.showJSON epochLosses)
+                , ("final_parameters", JSON.showJSON finalValues)
+
                 , ("test_loss", JSON.showJSON $ average $ map fst measurements)
                 , ("test_accuracy", JSON.showJSON $ average $ map snd measurements)
                 ]
   where
-    update parameters batch = do
-        let (loss, next) = step spec parameters batch
-        value <- evaluate $ sum $ T.toList loss
-        when (isNaN value || isInfinite value) $ fail "Nonfinite training loss"
-        pure (value, next)
-    train parameters history =
-        foldM
-            ( \(p, losses) batch -> do
-                (loss, next) <- update p batch
-                pure (next, loss : losses)
-            )
-            (parameters, history)
+    update parameters batch = evaluate $ step spec parameters batch
     measure parameters batch = do
         let (loss, accuracy) = validate spec parameters batch
         value <- evaluate $ sum $ T.toList loss

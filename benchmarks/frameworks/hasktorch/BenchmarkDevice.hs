@@ -1,7 +1,7 @@
 module BenchmarkDevice (benchmarkDevice, moveTo, finishUpdate) where
 
 import Control.Exception (evaluate)
-import Control.Monad (void, when)
+import Control.Monad (void)
 import System.Environment (lookupEnv)
 import Torch qualified
 
@@ -19,11 +19,10 @@ moveTo target tensor
     | Torch.device tensor == target = tensor
     | otherwise = Torch.toDevice target tensor
 
--- Read a scalar from the last updated tensor to wait for the CUDA stream.
-finishUpdate :: Torch.Device -> [Torch.Tensor] -> IO ()
-finishUpdate target tensors =
-    when (Torch.deviceType target == Torch.CUDA) $
-        case reverse tensors of
-            tensor : _ ->
-                void $ evaluate (Torch.asValue (Torch.select 0 0 $ Torch.reshape [-1] tensor) :: Double)
-            [] -> fail "No parameters to synchronize"
+
+-- The last parameter of each benchmark model is its final bias tensor.
+finishUpdate :: [Torch.Tensor] -> IO ()
+finishUpdate tensors =
+    case reverse tensors of
+        bias : _ -> void $ evaluate $ sum (Torch.asValue bias :: [Double])
+        [] -> fail "No bias tensor to synchronize"

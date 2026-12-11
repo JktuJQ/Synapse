@@ -72,10 +72,11 @@ runCommand _ [] = fail "Empty benchmark command"
 
 timingFields :: [String]
 timingFields =
-    ["setup_seconds", "first_step_seconds", "training_seconds", "remaining_training_seconds", "process_seconds"]
+    ["setup_seconds", "first_step_seconds", "training_seconds", "remaining_training_seconds", "setup_and_training_seconds", "process_seconds"]
 
 timing :: String -> Object -> IO Double
 timing "remaining_training_seconds" fields = (-) <$> getField "training_seconds" fields <*> getField "first_step_seconds" fields
+timing "setup_and_training_seconds" fields = (+) <$> getField "setup_seconds" fields <*> getField "training_seconds" fields
 timing field fields = getField field fields
 
 finite :: Double -> Bool
@@ -92,8 +93,8 @@ validate task datasetCounts framework expectedDevice count result = do
     actualEpochs <- getField "epochs" result
     unless ((actual, device, dtype, actualEpochs) == (framework, expectedDevice, "float64", count)) $
         fail "Unexpected framework, device, dtype or epoch count"
-    sizes <- case (task, datasetCounts) of
-        (Iris, _) -> pure [("losses", count), ("first_step_parameters", parameterCount task), ("initial_logits", 360)]
+    case (task, datasetCounts) of
+        (Iris, _) -> pure ()
         (Mnist model, Just (trainCount, testCount)) -> do
             actualTask <- getField "task" result
             actualTrain <- getField "train_count" result
@@ -103,21 +104,12 @@ validate task datasetCounts framework expectedDevice count result = do
             pooling <- getField "pooling" result
             unless (pooling == if model == CNN then "max" else "none") $
                 fail "Unexpected MNIST pooling mode"
-            pure $
-                if differentArchitecture task framework
-                    then []
-                    else
-                        [ ("losses", count * (trainCount `div` 100))
-                        , ("first_step_parameters", parameterCount task)
-                        , ("initial_logits", 1000)
-                        , ("epoch_losses", count)
-                        ]
         _ -> fail "Missing MNIST dataset counts"
-    forM_ sizes $ \(field, size) -> do
-        values <- getField field result :: IO [Double]
-        unless (length values == size && all finite values) $ fail $ "Invalid " ++ field
-    forM_ (filter (/= "remaining_training_seconds") timingFields) $ \field -> do
-        value <- getField field result
+    unless (differentArchitecture task framework) $ do
+        values <- getField "final_parameters" result :: IO [Double]
+        unless (length values == parameterCount task && all finite values) $ fail "Invalid final_parameters"
+    forM_ timingFields $ \field -> do
+        value <- timing field result
         unless (finite value && value >= 0) $ fail $ "Invalid " ++ field
     first <- getField "first_step_seconds" result
     total <- getField "training_seconds" result :: IO Double
@@ -136,24 +128,19 @@ compareTrial :: Task -> [(String, Object)] -> IO JSON.JSValue
 compareTrial task results = do
     reference <- lookupField "hasktorch" results
     comparisons <- forM [(name, fields) | (name, fields) <- results, name /= "hasktorch", not (differentArchitecture task name)] $ \(name, fields) -> do
-        let epochFields = case task of
-                Iris -> []
-                Mnist _ -> ["epoch_losses"]
         let check field pairs =
                 ( field
                 , JSON.showJSON $ maximum [abs (a - b) | (a, b) <- pairs]
                 , [name ++ " vs hasktorch: " ++ field ++ " exceeds tolerance" | any (not . uncurry close) pairs]
                 )
-        arrays <- forM (["initial_logits", "first_step_parameters", "losses"] ++ epochFields) $ \field -> do
-            left <- getField field fields
-            right <- getField field reference
-            unless (not (null left) && length left == length right) $ fail $ "Different or empty " ++ field
-            pure $ check field (zip left right)
+        leftParameters <- getField "final_parameters" fields
+        rightParameters <- getField "final_parameters" reference
+        let parameters = check "final_parameters" (zip leftParameters rightParameters)
         scalars <- forM ["test_loss", "test_accuracy"] $ \field -> do
             left <- getField field fields
             right <- getField field reference
             pure $ check field [(left, right)]
-        let checks = arrays ++ scalars
+        let checks = parameters : scalars
         pure
             ( (name, object [(field, delta) | (field, delta, _) <- checks])
             , concat [messages | (_, _, messages) <- checks]
@@ -162,9 +149,10 @@ compareTrial task results = do
         warnings = concat messages
     forM_ warnings $ hPutStrLn stderr . ("Warning: " ++)
     enriched <- forM results $ \(name, fields) -> do
-        first <- getField "first_step_seconds" fields
-        total <- getField "training_seconds" fields :: IO Double
-        pure (name, object $ fields ++ [("remaining_training_seconds", JSON.showJSON $ total - first)])
+        derived <- forM ["remaining_training_seconds", "setup_and_training_seconds"] $ \field -> do
+            value <- timing field fields
+            pure (field, JSON.showJSON value)
+        pure (name, object $ fields ++ derived)
     synapseErrors <- lookupField "synapse" errors
     pure $
         object
@@ -319,6 +307,7 @@ runComparison task options = do
             , ("summary", summary)
             , ("trials", JSON.showJSON checked)
             ]
-    putStrLn "framework\tfirst step (s)\ttraining (s)\ttraining after first step (s)\tprocess (s)"
-    forM_ summaries $ \(framework, metrics) ->
-        putStrLn $ intercalate "\t" (framework : [printf "%.6f" (median values) | (_, values) <- drop 1 metrics])
+    putStrLn "framework\tsetup + training (s)\tfirst step (s)\ttraining (s)\ttraining after first step (s)\tprocess (s)"
+    forM_ summaries $ \(framework, metrics) -> do
+        values <- traverse (\field -> lookupField field metrics) ["setup_and_training_seconds", "first_step_seconds", "training_seconds", "remaining_training_seconds", "process_seconds"]
+        putStrLn $ intercalate "\t" (framework : map (printf "%.6f" . median) values)

@@ -4,7 +4,7 @@ module Main (main) where
 
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
-import Control.Monad (foldM, unless, when)
+import Control.Monad (foldM, unless)
 import Data.Version (showVersion)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Environment (getArgs)
@@ -70,8 +70,6 @@ experiment =
             _ <- evaluate $ sum labels
             pure $ Batch vectors labels
         , parameterValues = evaluate . force . modelValues
-        , predict = \model batch ->
-            evaluate $ force $ concatMap (outputValues . snd . runNetwork model) $ inputs batch
         , trainBatch = updateBatch
         , validateBatch = \model batch -> do
             let examples = inputs batch
@@ -118,13 +116,15 @@ modelValues
         matrixValues :: (KnownNat n, KnownNat m) => H.L n m -> [Double]
         matrixValues = LA.toList . LA.flatten . LA.tr . H.extract
 
-modelTotal :: (KnownNat i, KnownNat h, KnownNat o) => MLP i h o -> Double
-modelTotal
+-- Evaluate the updated parameter buffers without traversing their elements.
+forceModel :: (KnownNat i, KnownNat h, KnownNat o) => MLP i h o -> ()
+forceModel
     (FullyConnected (FullyConnected' b1 w1) _ :~> Tanh :~> FullyConnected (FullyConnected' b2 w2) _ :~> NNil) =
-        LA.sumElements (H.extract b1)
-            + LA.sumElements (H.extract w1)
-            + LA.sumElements (H.extract b2)
-            + LA.sumElements (H.extract w2)
+        H.extract b1 `seq`
+        H.extract w1 `seq`
+        H.extract b2 `seq`
+        H.extract w2 `seq`
+        ()
 
 crossEntropy :: [Double] -> Int -> (Double, [Double])
 crossEntropy scores target =
@@ -141,21 +141,19 @@ updateBatch
      . (KnownNat i, KnownNat h, KnownNat o)
     => MLP i h o
     -> Batch i
-    -> IO (Double, MLP i h o)
+    -> IO (MLP i h o)
 updateBatch model (Batch examples labels) = do
     let count = fromIntegral $ length examples
         one input label =
             let (tape, output) = runNetwork model input
-                (sampleLoss, seed) = crossEntropy (outputValues output) label
+                (_, seed) = crossEntropy (outputValues output) label
                 (gradient, _) = runGradient model tape $ S1D $ staticVector @o $ map (/ count) seed
-             in (sampleLoss / count, gradient)
+             in gradient
         results = zipWith one examples labels
-        gradients = foldl1 addGradients $ map snd results
+        gradients = foldl1 addGradients results
         updated = applyUpdate (LearningParameters 0.1 0 0) model gradients
-        loss = sum $ map fst results
-    _ <- evaluate loss
-    _ <- evaluate $ modelTotal updated
-    pure (loss, updated)
+    evaluate $ forceModel updated
+    pure updated
 
 addGradients
     :: (KnownNat i, KnownNat h, KnownNat o)
@@ -174,32 +172,23 @@ data Experiment model batch = Experiment
     , loadParameters :: FilePath -> IO model
     , prepareBatch :: [[Double]] -> [Int] -> IO batch
     , parameterValues :: model -> IO [Double]
-    , predict :: model -> batch -> IO [Double]
-    , trainBatch :: model -> batch -> IO (Double, model)
+    , trainBatch :: model -> batch -> IO model
     , validateBatch :: model -> batch -> IO (Double, Double)
     }
 
 runIris :: Experiment model batch -> FilePath -> Int -> IO ()
 runIris spec directory epochs = do
     unless (epochs > 0) $ fail "Epochs must be positive"
-    training <- loadBatch "train.csv" 120
-    testing <- loadBatch "test.csv" 30
-    initial <- loadParameters spec directory
     setupStart <- seconds
-    logits <- predict spec initial training
-    _ <- evaluate $ sum logits
+    training <- loadBatch "train.csv" 120
+    initial <- loadParameters spec directory
     setupEnd <- seconds
-    (firstLoss, firstParameters) <- update initial training
-    firstValues <- parameterValues spec firstParameters
-    _ <- evaluate $ sum firstValues
+    firstParameters <- trainBatch spec initial training
     firstEnd <- seconds
-    (finalParameters, losses) <- foldM
-        (\(parameters, history) _ -> do
-            (loss, next) <- update parameters training
-            pure (next, loss : history))
-        (firstParameters, [firstLoss])
-        [2 .. epochs]
+    finalParameters <- foldM (\p _ -> trainBatch spec p training) firstParameters [2 .. epochs]
     trainingEnd <- seconds
+    testing <- loadBatch "test.csv" 30
+    finalValues <- parameterValues spec finalParameters
     (testLoss, accuracy) <- validateBatch spec finalParameters testing
     putStrLn $ JSON.encode $ JSON.makeObj
         [ ("framework", JSON.showJSON $ framework spec)
@@ -213,9 +202,7 @@ runIris spec directory epochs = do
         , ("setup_seconds", JSON.showJSON $ setupEnd - setupStart)
         , ("first_step_seconds", JSON.showJSON $ firstEnd - setupEnd)
         , ("training_seconds", JSON.showJSON $ trainingEnd - setupEnd)
-        , ("initial_logits", JSON.showJSON logits)
-        , ("first_step_parameters", JSON.showJSON firstValues)
-        , ("losses", JSON.showJSON $ reverse losses)
+        , ("final_parameters", JSON.showJSON finalValues)
         , ("test_loss", JSON.showJSON testLoss)
         , ("test_accuracy", JSON.showJSON accuracy)
         ]
@@ -225,10 +212,6 @@ runIris spec directory epochs = do
         samples <- mapM parseRow rows
         unless (length samples == count) $ fail "Unexpected Iris sample count"
         prepareBatch spec (map fst samples) (map snd samples)
-    update parameters batch = do
-        (loss, next) <- trainBatch spec parameters batch
-        when (isNaN loss || isInfinite loss) $ fail "Nonfinite loss"
-        pure (loss, next)
     parseRow row = case words $ map (\c -> if c == ',' then ' ' else c) row of
         [a, b, c, d, label] -> case (traverse readMaybe [a, b, c, d], readMaybe label) of
             (Just features, Just target) | target >= 0 && target < 3 -> pure (features, target)
