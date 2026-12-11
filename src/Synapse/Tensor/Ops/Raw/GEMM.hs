@@ -24,6 +24,7 @@ import Foreign.Storable (Storable)
 
 #ifdef SYNAPSE_GPU
 import Control.Exception (bracket)
+import Foreign.C.Types (CLLong (..))
 import Data.Array.Accelerate.Lifetime (withLifetime)
 import Data.Array.Accelerate.LLVM.PTX.Foreign qualified as PTX
 import Data.Array.Accelerate.Array.Data (ScalarArrayDataR)
@@ -33,6 +34,7 @@ import Foreign.CUDA.Ptr qualified as CUDA
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Marshal.Utils (with)
 import Foreign.Storable (peek)
+import System.Mem (performGC)
 #endif
 #endif
 
@@ -65,15 +67,53 @@ leadingRight
     -> CInt
 leadingRight layout = fromIntegral $ if transposedRight layout then innerCount layout else columnCount layout
 
+-- | Number of elements between consecutive result matrices.
+resultStride :: Layout -> Int
+resultStride layout = rowCount layout * columnCount layout
+
+-- | Check that a positive dimension or stride fits the BLAS integer argument.
+fitsBLASInt :: Integral n => n -> Bool
+fitsBLASInt n = n > 0 && toInteger n <= toInteger (maxBound :: CInt)
+
 -- | Row-major CBLAS GEMM signature.
 type CBLAS a =
-    CInt -> CInt -> CInt -> CInt -> CInt -> CInt -> a ->
-    Ptr a -> CInt -> Ptr a -> CInt -> a -> Ptr a -> CInt -> IO ()
+    CInt
+    -- ^ Matrix storage order.
+    -> CInt
+    -- ^ Transpose operation for A.
+    -> CInt
+    -- ^ Transpose operation for B.
+    -> CInt
+    -- ^ Rows in C.
+    -> CInt
+    -- ^ Columns in C.
+    -> CInt
+    -- ^ Shared dimension of A and B.
+    -> a
+    -- ^ Scale factor for A times B.
+    -> Ptr a
+    -- ^ Buffer for A.
+    -> CInt
+    -- ^ Leading dimension of A.
+    -> Ptr a
+    -- ^ Buffer for B.
+    -> CInt
+    -- ^ Leading dimension of B.
+    -> a
+    -- ^ Scale factor for the existing C.
+    -> Ptr a
+    -- ^ Buffer for C.
+    -> CInt
+    -- ^ Leading dimension of C.
+    -> IO ()
 
+-- | Multiply single-precision CPU matrices.
 foreign import ccall safe "cblas_sgemm" cblasSgemm :: CBLAS Float
+
+-- | Multiply double-precision CPU matrices.
 foreign import ccall safe "cblas_dgemm" cblasDgemm :: CBLAS Double
 
--- | Multiply each pair of matrices in the batch.
+-- | Multiply each matrix pair in the batch with a separate CBLAS call.
 runCBLAS
     :: (Num a, Storable a)
     => Layout
@@ -83,16 +123,34 @@ runCBLAS
     -> Ptr a
     -> IO ()
 runCBLAS layout gemm x y z =
-    forM_ [0 .. batchCount layout - 1] $ \batch ->
-        gemm 101 (cpuOp $ transposedLeft layout) (cpuOp $ transposedRight layout)
-            (fromIntegral $ rowCount layout) (fromIntegral $ columnCount layout)
-            (fromIntegral $ innerCount layout) 1
-            (advancePtr x (batch * strideLeft layout)) (leadingLeft layout)
-            (advancePtr y (batch * strideRight layout)) (leadingRight layout)
-            0 (advancePtr z (batch * outputStride)) (fromIntegral $ columnCount layout)
+    forM_ [0 .. batches - 1] $ \batch ->
+        gemm
+            rowMajor
+            leftOp
+            rightOp
+            rows
+            cols
+            inner
+            1
+            (advancePtr x (batch * xStride))
+            (leadingLeft layout)
+            (advancePtr y (batch * yStride))
+            (leadingRight layout)
+            0
+            (advancePtr z (batch * outputStride))
+            cols
   where
+    rowMajor = 101
     cpuOp transposed = if transposed then 112 else 111
-    outputStride = rowCount layout * columnCount layout
+    leftOp = cpuOp (transposedLeft layout)
+    rightOp = cpuOp (transposedRight layout)
+    rows = fromIntegral (rowCount layout)
+    cols = fromIntegral (columnCount layout)
+    inner = fromIntegral (innerCount layout)
+    batches = batchCount layout
+    xStride = strideLeft layout
+    yStride = strideRight layout
+    outputStride = resultStride layout
 
 -- | Allocate the output and run the batch on the CPU.
 cpuProduct
@@ -112,19 +170,101 @@ cpuProduct layout gemm = Native.ForeignAcc ("synapse.cblas.gemm" ++ show layout)
     Native.put future result
     pure future
   where
-    outputStride = rowCount layout * columnCount layout
+    outputStride = resultStride layout
 
 #ifdef SYNAPSE_GPU
+-- | Create a cuBLAS handle.
+foreign import ccall unsafe "cublasCreate_v2" cublasCreate :: Ptr (Ptr ()) -> IO CInt
+
+-- | Release a cuBLAS handle.
+foreign import ccall unsafe "cublasDestroy_v2" cublasDestroy :: Ptr () -> IO CInt
+
+-- | Bind a cuBLAS handle to a CUDA stream.
+foreign import ccall unsafe "cublasSetStream_v2" cublasSetStream :: Ptr () -> Ptr () -> IO CInt
+
 -- | Column-major cuBLAS GEMM signature.
 type CuBLAS a =
-    Ptr () -> CInt -> CInt -> CInt -> CInt -> CInt ->
-    Ptr a -> Ptr a -> CInt -> Ptr a -> CInt -> Ptr a -> Ptr a -> CInt -> IO CInt
+    Ptr ()
+    -- ^ cuBLAS handle.
+    -> CInt
+    -- ^ Transpose operation for A.
+    -> CInt
+    -- ^ Transpose operation for B.
+    -> CInt
+    -- ^ Rows in C.
+    -> CInt
+    -- ^ Columns in C.
+    -> CInt
+    -- ^ Shared dimension of A and B.
+    -> Ptr a
+    -- ^ Scale factor for A times B.
+    -> Ptr a
+    -- ^ Buffer for A.
+    -> CInt
+    -- ^ Leading dimension of A.
+    -> Ptr a
+    -- ^ Buffer for B.
+    -> CInt
+    -- ^ Leading dimension of B.
+    -> Ptr a
+    -- ^ Scale factor for the existing C.
+    -> Ptr a
+    -- ^ Buffer for C.
+    -> CInt
+    -- ^ Leading dimension of C.
+    -> IO CInt
 
-foreign import ccall unsafe "cublasCreate_v2" cublasCreate :: Ptr (Ptr ()) -> IO CInt
-foreign import ccall unsafe "cublasDestroy_v2" cublasDestroy :: Ptr () -> IO CInt
-foreign import ccall unsafe "cublasSetStream_v2" cublasSetStream :: Ptr () -> Ptr () -> IO CInt
+-- | Multiply single-precision GPU matrices.
 foreign import ccall unsafe "cublasSgemm_v2" cublasSgemm :: CuBLAS Float
+
+-- | Multiply double-precision GPU matrices.
 foreign import ccall unsafe "cublasDgemm_v2" cublasDgemm :: CuBLAS Double
+
+-- | Column-major cuBLAS strided batched GEMM signature.
+type CuBLASBatched a =
+    Ptr ()
+    -- ^ cuBLAS handle.
+    -> CInt
+    -- ^ Transpose operation for A.
+    -> CInt
+    -- ^ Transpose operation for B.
+    -> CInt
+    -- ^ Rows in C.
+    -> CInt
+    -- ^ Columns in C.
+    -> CInt
+    -- ^ Shared dimension of A and B.
+    -> Ptr a
+    -- ^ Scale factor for A times B.
+    -> Ptr a
+    -- ^ Buffer for A.
+    -> CInt
+    -- ^ Leading dimension of A.
+    -> CLLong
+    -- ^ Stride between A matrices in elements.
+    -> Ptr a
+    -- ^ Buffer for B.
+    -> CInt
+    -- ^ Leading dimension of B.
+    -> CLLong
+    -- ^ Stride between B matrices in elements.
+    -> Ptr a
+    -- ^ Scale factor for the existing C.
+    -> Ptr a
+    -- ^ Buffer for C.
+    -> CInt
+    -- ^ Leading dimension of C.
+    -> CLLong
+    -- ^ Stride between C matrices in elements.
+    -> CInt
+    -- ^ Batch size.
+    -> IO CInt
+
+-- | Enqueue single-precision GPU products with fixed strides.
+foreign import ccall unsafe "cublasSgemmStridedBatched" cublasSgemmBatched :: CuBLASBatched Float
+
+-- | Enqueue double-precision GPU products with fixed strides.
+foreign import ccall unsafe "cublasDgemmStridedBatched" cublasDgemmBatched :: CuBLASBatched Double
 
 -- | Raise an IO error for a failing cuBLAS call.
 check
@@ -140,33 +280,81 @@ check operation action = do
 -- | Create a cuBLAS handle in the current CUDA context.
 createHandle
     :: IO (Ptr ())
-createHandle = alloca $ \out -> check "create" (cublasCreate out) >> peek out
+createHandle = alloca $ \out -> do
+    status <- cublasCreate out
+    if status == 3
+        then performGC >> check "create after garbage collection" (cublasCreate out)
+        else check "create" (pure status)
+    peek out
 
--- | Multiply each row-major pair by reversing the operand order for cuBLAS.
+-- | Compute C transposed as B transposed times A transposed in column-major cuBLAS.
 runCuBLAS
     :: (Num a, Storable a)
     => Layout
     -> CuBLAS a
+    -> CuBLASBatched a
     -> Ptr ()
     -> Ptr a
     -> Ptr a
     -> Ptr a
     -> IO ()
-runCuBLAS layout gemm stream x y z =
+runCuBLAS layout gemm batched stream left right result =
     bracket createHandle (check "destroy" . cublasDestroy) $ \handle -> do
         check "setStream" (cublasSetStream handle stream)
         with 1 $ \alpha ->
             with 0 $ \beta ->
-                forM_ [0 .. batchCount layout - 1] $ \batch ->
-                    check "gemm" $
-                        gemm handle (gpuOp $ transposedRight layout) (gpuOp $ transposedLeft layout)
-                            (fromIntegral $ columnCount layout) (fromIntegral $ rowCount layout) (fromIntegral $ innerCount layout)
-                            alpha (advancePtr y (batch * strideRight layout)) (leadingRight layout)
-                            (advancePtr x (batch * strideLeft layout)) (leadingLeft layout)
-                            beta (advancePtr z (batch * outputStride)) (fromIntegral $ columnCount layout)
+                if useBatched
+                    then
+                        check "gemmStridedBatched" $
+                            batched
+                                handle
+                                rightOp
+                                leftOp
+                                columns
+                                rows
+                                inner
+                                alpha
+                                right
+                                (leadingRight layout)
+                                (fromIntegral $ strideRight layout)
+                                left
+                                (leadingLeft layout)
+                                (fromIntegral $ strideLeft layout)
+                                beta
+                                result
+                                columns
+                                (fromIntegral outputStride)
+                                (fromIntegral $ batchCount layout)
+                    else forM_ [0 .. batchCount layout - 1] $ \batch ->
+                        check "gemm" $
+                            gemm
+                                handle
+                                rightOp
+                                leftOp
+                                columns
+                                rows
+                                inner
+                                alpha
+                                (advancePtr right (batch * strideRight layout))
+                                (leadingRight layout)
+                                (advancePtr left (batch * strideLeft layout))
+                                (leadingLeft layout)
+                                beta
+                                (advancePtr result (batch * outputStride))
+                                columns
   where
+    useBatched =
+        batchCount layout > 1
+            && fitsBLASInt (batchCount layout)
+            && strideLeft layout > 0
+            && strideRight layout > 0
+    rightOp = gpuOp (transposedRight layout)
+    leftOp = gpuOp (transposedLeft layout)
+    columns = fromIntegral (columnCount layout)
+    rows = fromIntegral (rowCount layout)
+    inner = fromIntegral (innerCount layout)
     gpuOp transposed = if transposed then 1 else 0
-    outputStride = rowCount layout * columnCount layout
+    outputStride = resultStride layout
 
 -- | Allocate the output and enqueue the batch on the current CUDA stream.
 gpuProduct
@@ -175,10 +363,12 @@ gpuProduct
     => Layout
     -> SingleType a
     -> CuBLAS a
+    -> CuBLASBatched a
     -> PTX.ForeignAcc (Operands a -> Array DIM1 a)
-gpuProduct layout scalar gemm = PTX.ForeignAcc ("synapse.cublas.gemm" ++ show layout) $ \(((), Array _ xs), Array _ ys) -> do
+gpuProduct layout scalar gemm batched = PTX.ForeignAcc ("synapse.cublas.gemm" ++ show layout) $ \(((), Array _ xs), Array _ ys) -> do
     stream <- PTX.asksParState PTX.ptxStream
-    result@(Array _ zs) <- PTX.allocateRemote (ArrayR dim1 (eltR @a)) ((), batchCount layout * rowCount layout * columnCount layout)
+    result@(Array _ zs) <-
+        PTX.allocateRemote (ArrayR dim1 (eltR @a)) ((), batchCount layout * resultStride layout)
     let withBuffer buffer action = PTX.withDevicePtr scalar buffer $ \ptr -> do
             value <- action (CUDA.useDevicePtr ptr)
             event <- PTX.waypoint stream
@@ -188,7 +378,7 @@ gpuProduct layout scalar gemm = PTX.ForeignAcc ("synapse.cublas.gemm" ++ show la
             withBuffer ys $ \y ->
                 withBuffer zs $ \z ->
                     PTX.liftIO $ withLifetime stream $ \cudaStream ->
-                        runCuBLAS layout gemm (CUDA.useStream cudaStream) x y z
+                        runCuBLAS layout gemm batched (CUDA.useStream cudaStream) x y z
     future <- PTX.new
     PTX.put future result
     pure future
@@ -214,11 +404,11 @@ matrixProduct
     -> A.Acc (A.Vector a)
 #ifdef SYNAPSE_BLAS
 matrixProduct batches rows shared cols leftStride rightStride transposeLeft transposeRight left right fallback
-    | not (all fits [rows, shared, cols]) || batches <= 0 = fallback left right
+    | not (all fitsBLASInt [rows, shared, cols]) || batches <= 0 = fallback left right
     | Just Refl <- eqT @a @Float =
-        A.foreignAcc (cpuProduct layout cblasSgemm)
+        A.foreignAcc (cpuProduct layout cblasSgemm) -- batching is broken in openblas 0.3.34
 #ifdef SYNAPSE_GPU
-            (A.foreignAcc (gpuProduct layout (singleType @Float) cublasSgemm) fallbackPair)
+            (A.foreignAcc (gpuProduct layout (singleType @Float) cublasSgemm cublasSgemmBatched) fallbackPair)
 #else
             fallbackPair
 #endif
@@ -226,14 +416,13 @@ matrixProduct batches rows shared cols leftStride rightStride transposeLeft tran
     | Just Refl <- eqT @a @Double =
         A.foreignAcc (cpuProduct layout cblasDgemm)
 #ifdef SYNAPSE_GPU
-            (A.foreignAcc (gpuProduct layout (singleType @Double) cublasDgemm) fallbackPair)
+            (A.foreignAcc (gpuProduct layout (singleType @Double) cublasDgemm cublasDgemmBatched) fallbackPair)
 #else
             fallbackPair
 #endif
             operands
     | otherwise = fallback left right
   where
-    fits n = n > 0 && toInteger n <= toInteger (maxBound :: CInt)
     layout = Layout batches rows shared cols leftStride rightStride transposeLeft transposeRight
     operands :: A.Acc (A.Vector a, A.Vector a)
     operands = A.T2 left right

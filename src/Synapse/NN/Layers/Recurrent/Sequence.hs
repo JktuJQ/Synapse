@@ -227,8 +227,8 @@ backward step ((parameters, (inputs, initial)), history) (seeds, finalSeed) =
                         , A.T2 (unTensor $ full @'[hidden, gates] 0) (unTensor $ full @'[gates] 0)
                         , unTensor $ full @'[time, batch, gates] 0
                         )
-        A.T2 dr dc = parameterGradient
-     in ((Tensor dr, Tensor dc), (Tensor inputGradient, unpackState stateGradient))
+        A.T2 weightGradient biasGradient = parameterGradient
+     in ((Tensor weightGradient, Tensor biasGradient), (Tensor inputGradient, unpackState stateGradient))
 
 sequenceMemory
     :: forall time batch hidden gates memory t a

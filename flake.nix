@@ -29,9 +29,11 @@
             haskellPackages.haskell-language-server
             haskellPackages.hlint
             pkgs.haskellPackages.fourmolu
+
             pkgs.clang
             pkgs.llvm
             pkgs.libffi
+
             pkgs.nixfmt
             pkgs.pkg-config
           ];

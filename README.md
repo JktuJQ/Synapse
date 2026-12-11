@@ -94,7 +94,7 @@ Keep the prepared function and reuse it for later evaluations.
 This retains the compiled computation and lets the backend reuse its cache.
 
 For matrix multiplication,
-Synapse can use BLAS on the CPU and cuBLAS on the GPU when built with the `blas` flag.
+Synapse uses BLAS on the CPU and cuBLAS on the GPU when built with the `blas` flag.
 The generated backend code enables high-performance execution (see [benchmarks](#benchmarks)).
 
 <p>
@@ -103,6 +103,7 @@ If you worked with BLAS, you know that it provides optimized matrix products wit
 You don't need to remember selecting the correct option:
 <code>Synapse</code>'s rewrite rules recognize transpose-and-multiply patterns and select those automatically,
 so ordinary <code>matmul</code> expressions can use the optimized path.
+On CUDA, [B, N, K] x [B, K, M] can use a specialized batched operation.
 </sub>
 </p>
 
