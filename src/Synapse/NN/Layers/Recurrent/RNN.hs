@@ -4,7 +4,7 @@
 -- | A single tanh recurrent layer and its stateful sequence traversal.
 module Synapse.NN.Layers.Recurrent.RNN (RNN (..), rnnCell, rnn) where
 
-import Control.Monad.Trans.State.Strict (State, state)
+import Control.Monad.State.Strict (State, state)
 import GHC.Generics (Generic)
 import GHC.TypeNats (KnownNat, Nat)
 import Synapse.NN.Layers.Recurrent.Sequence (sequenceHidden)

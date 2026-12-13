@@ -5,18 +5,18 @@
 -- | Per-channel normalization with explicit running statistics.
 module Synapse.NN.Layers.Normalization.BatchNorm (BatchNorm (..), BatchNormState (..), initialBatchNormState, batchNorm) where
 
-import Control.Monad.Trans.State.Strict (State, state)
+import Control.Monad.State.Strict (State, state)
 import GHC.Generics (Generic)
 import GHC.TypeLits (KnownNat, Nat)
 import Synapse.NN.Forward (ForwardMode (..))
 import Synapse.Tensor.Ops.Constraints (FloatingDType, NumDType)
 import Synapse.Tensor.Ops.Definition (TensorOps (..))
 import Synapse.Tensor.Ops.Math ()
-import qualified Synapse.Tensor.Ops.Raw.Reduction as Raw
-import qualified Synapse.Tensor.Ops.Reduction as R
-import qualified Synapse.Tensor.Ops.Shape as T
+import Synapse.Tensor.Ops.Raw.Reduction qualified as Raw
+import Synapse.Tensor.Ops.Reduction qualified as R
+import Synapse.Tensor.Ops.Shape qualified as T
 import Synapse.Tensor.Representation (TensorLike)
-import qualified Synapse.Tensor.Representation as Tensor
+import Synapse.Tensor.Representation qualified as Tensor
 import Synapse.Tensor.Shapes.Axes (Axes, AxisSize, CanReduce, ReduceShape)
 import Synapse.Tensor.Shapes.Dimensions (Shape, shapeSize)
 import Synapse.Tensor.Shapes.Normalization (BatchNormAxes)

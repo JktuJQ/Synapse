@@ -23,17 +23,24 @@ import Foreign.Ptr (Ptr)
 import Foreign.Storable (Storable)
 
 #ifdef SYNAPSE_GPU
-import Control.Exception (bracket)
+import Control.Concurrent (runInBoundThread)
+import Control.Concurrent.MVar (MVar, modifyMVar_, modifyMVarMasked, newMVar)
+import Control.Exception (SomeException, bracketOnError, bracket_, try)
+import Control.Monad.Reader (asks)
 import Foreign.C.Types (CLLong (..))
-import Data.Array.Accelerate.Lifetime (withLifetime)
+import Data.Array.Accelerate.Lifetime (addFinalizer, withLifetime)
 import Data.Array.Accelerate.LLVM.PTX.Foreign qualified as PTX
 import Data.Array.Accelerate.Array.Data (ScalarArrayDataR)
 import Data.Array.Accelerate.Type (SingleType, singleType)
+import Data.Map.Strict qualified as Map
+import Foreign.CUDA.Driver.Context qualified as CUDA
 import Foreign.CUDA.Driver.Stream qualified as CUDA
 import Foreign.CUDA.Ptr qualified as CUDA
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Marshal.Utils (with)
+import Foreign.Ptr qualified as Ptr
 import Foreign.Storable (peek)
+import System.IO.Unsafe (unsafePerformIO)
 import System.Mem (performGC)
 #endif
 #endif
@@ -287,6 +294,33 @@ createHandle = alloca $ \out -> do
         else check "create" (pure status)
     peek out
 
+-- | cuBLAS handles keyed by the live CUDA context and pooled stream.
+{-# NOINLINE handles #-}
+handles :: MVar (Map.Map (Ptr (), Ptr ()) (Ptr ()))
+handles = unsafePerformIO $ newMVar Map.empty
+
+-- | Release a cached handle while its CUDA context is still live.
+releaseHandle :: CUDA.Context -> (Ptr (), Ptr ()) -> Ptr () -> IO ()
+releaseHandle context key handle = do
+    modifyMVar_ handles $ pure . Map.delete key
+    _ <- try @SomeException $ runInBoundThread $
+        bracket_ (CUDA.push context) CUDA.pop (check "destroy" $ cublasDestroy handle)
+    pure ()
+
+-- | Reuse the handle associated with a stream in the current context.
+handleForStream :: PTX.Context -> CUDA.Stream -> IO (Ptr ())
+handleForStream context stream = withLifetime (PTX.deviceContext context) $ \rawContext -> do
+    let rawStream = CUDA.useStream stream
+        key = (Ptr.castPtr (CUDA.useContext rawContext), rawStream)
+    modifyMVarMasked handles $ \cache ->
+        case Map.lookup key cache of
+            Just handle -> pure (cache, handle)
+            Nothing ->
+                bracketOnError createHandle (check "destroy" . cublasDestroy) $ \handle -> do
+                    check "setStream" $ cublasSetStream handle rawStream
+                    addFinalizer (PTX.deviceContext context) $ releaseHandle rawContext key handle
+                    pure (Map.insert key handle cache, handle)
+
 -- | Compute C transposed as B transposed times A transposed in column-major cuBLAS.
 runCuBLAS
     :: (Num a, Storable a)
@@ -298,50 +332,48 @@ runCuBLAS
     -> Ptr a
     -> Ptr a
     -> IO ()
-runCuBLAS layout gemm batched stream left right result =
-    bracket createHandle (check "destroy" . cublasDestroy) $ \handle -> do
-        check "setStream" (cublasSetStream handle stream)
-        with 1 $ \alpha ->
-            with 0 $ \beta ->
-                if useBatched
-                    then
-                        check "gemmStridedBatched" $
-                            batched
-                                handle
-                                rightOp
-                                leftOp
-                                columns
-                                rows
-                                inner
-                                alpha
-                                right
-                                (leadingRight layout)
-                                (fromIntegral $ strideRight layout)
-                                left
-                                (leadingLeft layout)
-                                (fromIntegral $ strideLeft layout)
-                                beta
-                                result
-                                columns
-                                (fromIntegral outputStride)
-                                (fromIntegral $ batchCount layout)
-                    else forM_ [0 .. batchCount layout - 1] $ \batch ->
-                        check "gemm" $
-                            gemm
-                                handle
-                                rightOp
-                                leftOp
-                                columns
-                                rows
-                                inner
-                                alpha
-                                (advancePtr right (batch * strideRight layout))
-                                (leadingRight layout)
-                                (advancePtr left (batch * strideLeft layout))
-                                (leadingLeft layout)
-                                beta
-                                (advancePtr result (batch * outputStride))
-                                columns
+runCuBLAS layout gemm batched handle left right result =
+    with 1 $ \alpha ->
+        with 0 $ \beta ->
+            if useBatched
+                then
+                    check "gemmStridedBatched" $
+                        batched
+                            handle
+                            rightOp
+                            leftOp
+                            columns
+                            rows
+                            inner
+                            alpha
+                            right
+                            (leadingRight layout)
+                            (fromIntegral $ strideRight layout)
+                            left
+                            (leadingLeft layout)
+                            (fromIntegral $ strideLeft layout)
+                            beta
+                            result
+                            columns
+                            (fromIntegral outputStride)
+                            (fromIntegral $ batchCount layout)
+                else forM_ [0 .. batchCount layout - 1] $ \batch ->
+                    check "gemm" $
+                        gemm
+                            handle
+                            rightOp
+                            leftOp
+                            columns
+                            rows
+                            inner
+                            alpha
+                            (advancePtr right (batch * strideRight layout))
+                            (leadingRight layout)
+                            (advancePtr left (batch * strideLeft layout))
+                            (leadingLeft layout)
+                            beta
+                            (advancePtr result (batch * outputStride))
+                            columns
   where
     useBatched =
         batchCount layout > 1
@@ -367,6 +399,8 @@ gpuProduct
     -> PTX.ForeignAcc (Operands a -> Array DIM1 a)
 gpuProduct layout scalar gemm batched = PTX.ForeignAcc ("synapse.cublas.gemm" ++ show layout) $ \(((), Array _ xs), Array _ ys) -> do
     stream <- PTX.asksParState PTX.ptxStream
+    context <- PTX.liftPar $ asks PTX.ptxContext
+    handle <- PTX.liftPar $ PTX.liftIO $ withLifetime stream $ handleForStream context
     result@(Array _ zs) <-
         PTX.allocateRemote (ArrayR dim1 (eltR @a)) ((), batchCount layout * resultStride layout)
     let withBuffer buffer action = PTX.withDevicePtr scalar buffer $ \ptr -> do
@@ -377,8 +411,8 @@ gpuProduct layout scalar gemm batched = PTX.ForeignAcc ("synapse.cublas.gemm" ++
         withBuffer xs $ \x ->
             withBuffer ys $ \y ->
                 withBuffer zs $ \z ->
-                    PTX.liftIO $ withLifetime stream $ \cudaStream ->
-                        runCuBLAS layout gemm batched (CUDA.useStream cudaStream) x y z
+                    PTX.liftIO $ withLifetime (PTX.deviceContext context) $ \_ ->
+                        runCuBLAS layout gemm batched handle x y z
     future <- PTX.new
     PTX.put future result
     pure future

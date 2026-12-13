@@ -6,7 +6,7 @@
 -- | Long short-term memory cells and time-major sequence traversal.
 module Synapse.NN.Layers.Recurrent.LSTM (LSTM (..), LSTMState (..), lstmCell, lstm) where
 
-import Control.Monad.Trans.State.Strict (State, state)
+import Control.Monad.State.Strict (State, state)
 import Data.Array.Accelerate qualified as A
 import Data.Kind (Constraint)
 import Data.Proxy (Proxy (..))

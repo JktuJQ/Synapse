@@ -4,15 +4,15 @@
 -- | Adaptive moment estimation and decoupled weight decay.
 module Synapse.NN.Optimizers.Adam (Adam (..), AdamW (..)) where
 
-import Control.Monad.Trans.State.Strict (get, put)
+import Control.Monad.State.Strict (get, put)
 
 import Synapse.NN.Optimizers.Optimizer (Optimizer (..))
 import Synapse.Tensor.Ops.Constraints (FloatingDType)
 import Synapse.Tensor.Structure (FieldConstraints, TensorStructure)
 
-import qualified Synapse.Tensor.Structure as Structure
+import Synapse.Tensor.Structure qualified as Structure
 
-import qualified Synapse.Tensor as T
+import Synapse.Tensor qualified as T
 
 -- | Correct moments using a tensor-valued step count converted to the moment element type.
 class Floating a => AdamParameter a where

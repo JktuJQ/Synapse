@@ -5,7 +5,7 @@
 -- | Gated recurrent units with reset-after candidate projection.
 module Synapse.NN.Layers.Recurrent.GRU (GRU (..), gruCell, gru) where
 
-import Control.Monad.Trans.State.Strict (State, state)
+import Control.Monad.State.Strict (State, state)
 import GHC.Generics (Generic)
 import GHC.TypeNats (KnownNat, Nat, type (*))
 import Synapse.NN.Activation (sigmoid)

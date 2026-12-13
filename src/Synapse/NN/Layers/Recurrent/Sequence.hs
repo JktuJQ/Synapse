@@ -5,7 +5,7 @@
 -- | Sequence traversal shared by RNN, GRU and LSTM.
 module Synapse.NN.Layers.Recurrent.Sequence (projectSequence, projectSequenceBackward, sequenceHidden, item, writeItem) where
 
-import Control.Monad.Trans.State.Strict (State, runState, state)
+import Control.Monad.State.Strict (State, runState, state)
 import Data.Array.Accelerate qualified as A
 import Data.Kind (Constraint)
 import Data.Proxy (Proxy (..))

@@ -41,7 +41,7 @@ module Synapse.NN.Data
     )
 where
 
-import Control.Monad.Trans.State.Strict (State, state)
+import Control.Monad.State.Strict (State, state)
 import Data.Proxy (Proxy (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.TypeNats (KnownNat, SomeNat (..), natVal, sameNat, someNatVal)

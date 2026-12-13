@@ -14,7 +14,7 @@ module Synapse.Tensor.Ops.Random
     , philox
     ) where
 
-import Control.Monad.Trans.State.Strict (State)
+import Control.Monad.State.Strict (State)
 import Data.Word (Word32)
 
 import Synapse.Tensor.Ops.Constraints (FractionalDType)
@@ -23,7 +23,7 @@ import Synapse.Tensor.Ops.Raw.Random (StagedGenerator, generatorFromSeed, initia
 import Synapse.Tensor.Representation (Tensor, TensorElement)
 import Synapse.Tensor.Shapes.Dimensions (Shape)
 
-import qualified Synapse.Tensor.Ops.Raw.Random as Raw
+import Synapse.Tensor.Ops.Raw.Random qualified as Raw
 
 -- | Sample uniformly distributed 32-bit words and advance the generator.
 randomWords

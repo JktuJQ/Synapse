@@ -11,7 +11,7 @@ module Synapse.NN.Layers.Dropout
 where
 
 import Control.Arrow (Arrow, arr)
-import Control.Monad.Trans.State.Strict (State, runState, state)
+import Control.Monad.State.Strict (State, runState, state)
 import GHC.Generics (Generic)
 import Synapse.NN.Forward (ForwardMode (..))
 import Synapse.Tensor.Ops.Logic (Conditional (..))

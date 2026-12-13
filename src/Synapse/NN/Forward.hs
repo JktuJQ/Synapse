@@ -13,7 +13,7 @@ where
 
 import Control.Arrow (Arrow, ArrowChoice, Kleisli (..))
 import Control.Category (Category)
-import Control.Monad.Trans.State.Strict (State, evalState, runState, state)
+import Control.Monad.State.Strict (State, evalState, runState, state)
 
 -- | Select training or evaluation behavior for operations such as BatchNorm and dropout.
 data ForwardMode = Train | Eval deriving (Eq, Show)

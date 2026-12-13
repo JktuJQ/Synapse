@@ -1,7 +1,7 @@
 {- | Initialize tensors with uniformly or normally distributed values.
 
 @
-import Control.Monad.Trans.State.Strict (runState)
+import Control.Monad.State.Strict (runState)
 import System.Random (mkStdGen)
 import qualified Synapse.NN.Initialization as I
 
@@ -33,7 +33,7 @@ module Synapse.NN.Initialization
     )
 where
 
-import Control.Monad.Trans.State.Strict (State)
+import Control.Monad.State.Strict (State)
 import System.Random (RandomGen, UniformRange)
 import System.Random.Stateful (StateGenM (..), uniformListRM, uniformRM)
 

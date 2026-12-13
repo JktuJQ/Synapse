@@ -17,7 +17,7 @@ module Synapse.Tensor.Ops.Raw.Random
     , philox
     ) where
 
-import Control.Monad.Trans.State.Strict (State, state)
+import Control.Monad.State.Strict (State, state)
 import Data.Bits (shiftR)
 import Data.Proxy (Proxy (..))
 import Data.Word (Word32, Word64)
@@ -32,10 +32,10 @@ import Synapse.Tensor.Shapes.Backend (backendShape)
 import Synapse.Tensor.Shapes.Dimensions (Shape, shapeSize)
 import Synapse.Tensor.Structure (TensorStructure, WithTensor)
 
-import qualified Data.Array.Accelerate as A
-import qualified Data.Array.Accelerate.Data.Bits as B
+import Data.Array.Accelerate qualified as A
+import Data.Array.Accelerate.Data.Bits qualified as B
 
-import qualified Synapse.Tensor.Ops.Conversion as T (fromIntegral)
+import Synapse.Tensor.Ops.Conversion qualified as T (fromIntegral)
 
 {- | Explicit state for random tensor computations.
 Each draw produces samples and an updated state for the next draw.

@@ -4,12 +4,12 @@
 -- | Root mean square propagation.
 module Synapse.NN.Optimizers.RMSprop (RMSprop (..)) where
 
-import Control.Monad.Trans.State.Strict (get, put)
+import Control.Monad.State.Strict (get, put)
 
 import Synapse.NN.Optimizers.Optimizer (Optimizer (..))
 import Synapse.Tensor.Structure (FieldConstraints, TensorStructure)
 
-import qualified Synapse.Tensor.Structure as Structure
+import Synapse.Tensor.Structure qualified as Structure
 
 {- | RMSprop without momentum or centering.
 

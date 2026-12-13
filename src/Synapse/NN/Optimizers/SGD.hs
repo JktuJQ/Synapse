@@ -4,12 +4,12 @@
 -- | Stochastic gradient descent, momentum, and Nesterov updates.
 module Synapse.NN.Optimizers.SGD (SGD (..), MomentumSGD (..)) where
 
-import Control.Monad.Trans.State.Strict (get, put)
+import Control.Monad.State.Strict (get, put)
 
 import Synapse.NN.Optimizers.Optimizer (Optimizer (..))
 import Synapse.Tensor.Structure (FieldConstraints, TensorStructure)
 
-import qualified Synapse.Tensor.Structure as Structure
+import Synapse.Tensor.Structure qualified as Structure
 
 -- | Stochastic gradient descent: @p' = p - lr * gradient@.
 newtype SGD = SGD

@@ -6,7 +6,7 @@ Parameters and gradients must have corresponding fields and tensor shapes.
 -}
 module Synapse.NN.Optimizers.Optimizer (Optimizer (..)) where
 
-import Control.Monad.Trans.State.Strict (State)
+import Control.Monad.State.Strict (State)
 
 -- | Optimizers for a parameter structure.
 class Optimizer optimizer parameters where
